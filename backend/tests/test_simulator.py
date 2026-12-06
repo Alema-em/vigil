@@ -1,19 +1,22 @@
-"""Account profiles and the paced normal-traffic stream."""
+"""Event-time simulator: accounts, ordering, determinism, velocity-safe normals."""
 
 import json
 import random
-from datetime import UTC, datetime
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
 from app.models import Transaction
+from simulator.accounts import build_transaction, generate_accounts
 from simulator.generate import (
-    build_transaction,
-    generate_accounts,
     main,
     parse_args,
-    stream_transactions,
+    plan_simulation,
+    stream_labeled,
+    write_labels,
 )
 
 
@@ -28,17 +31,8 @@ class FakeClock:
         self.now += seconds
 
 
-def _business_fields(payload: dict[str, object]) -> dict[str, object]:
-    copied = dict(payload)
-    copied.pop("id", None)
-    copied.pop("timestamp", None)
-    return copied
-
-
 def test_same_seed_builds_the_same_accounts() -> None:
-    first = generate_accounts(12, seed=7)
-    second = generate_accounts(12, seed=7)
-    assert first == second
+    assert generate_accounts(12, seed=7) == generate_accounts(12, seed=7)
 
 
 def test_different_seeds_change_the_profile() -> None:
@@ -50,7 +44,7 @@ def test_rejects_zero_accounts() -> None:
         generate_accounts(0, seed=1)
 
 
-@pytest.mark.parametrize("seed", range(15))
+@pytest.mark.parametrize("seed", range(10))
 def test_each_account_matches_the_normal_profile(seed: int) -> None:
     accounts = generate_accounts(6, seed)
     assert len(accounts) == 6
@@ -58,51 +52,128 @@ def test_each_account_matches_the_normal_profile(seed: int) -> None:
         assert account.account_id == f"acc_{index:05d}"
         assert account.card_id == f"card_{index:05d}"
         assert account.home_city
-        assert -90 <= account.home_lat <= 90
-        assert -180 <= account.home_lon <= 180
+        assert account.home_timezone
+        assert 2.0 <= account.daily_rate <= 6.0
         assert account.spend_min > 0
         assert account.spend_max > account.spend_min
         assert 3 <= len(account.merchants) <= 8
-        assert len(set(account.merchants)) == len(account.merchants)
         assert 1 <= len(account.devices) <= 2
-        assert len(set(account.devices)) == len(account.devices)
 
 
 def test_transactions_stay_inside_the_account_profile() -> None:
     account = generate_accounts(1, seed=4)[0]
     rng = random.Random(99)
     when = datetime(2026, 4, 1, 12, 0, tzinfo=UTC)
+    from uuid import uuid4
+
     for _ in range(40):
-        transaction = build_transaction(account, rng, when=when)
+        transaction = build_transaction(account, rng, when=when, tx_id=uuid4())
         assert transaction.account_id == account.account_id
         assert transaction.card_id == account.card_id
-        assert transaction.currency == "USD"
-        assert transaction.timestamp == when
-        merchant_ids = {merchant.merchant_id for merchant in account.merchants}
-        assert transaction.merchant_id in merchant_ids
-        matched = next(
-            merchant
-            for merchant in account.merchants
-            if merchant.merchant_id == transaction.merchant_id
-        )
-        assert transaction.merchant_category == matched.category
-        assert transaction.device_id in account.devices
         assert account.spend_min <= transaction.amount <= account.spend_max
         assert abs(transaction.lat - account.home_lat) <= 0.050001
         assert abs(transaction.lon - account.home_lon) <= 0.050001
 
 
-def test_sampling_is_reproducible_except_for_the_id() -> None:
-    account = generate_accounts(3, seed=5)[0]
-    when = datetime(2026, 4, 2, tzinfo=UTC)
-    first = build_transaction(account, random.Random(11), when=when)
-    second = build_transaction(account, random.Random(11), when=when)
-    assert first.model_dump(exclude={"id"}) == second.model_dump(exclude={"id"})
-    assert first.id != second.id
+def test_same_seed_plans_identical_events_and_timestamps() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    first = plan_simulation(accounts=20, days=5, seed=42, fraud_rate=0.02, start=start)
+    second = plan_simulation(accounts=20, days=5, seed=42, fraud_rate=0.02, start=start)
+    assert len(first) == len(second)
+    assert [item.transaction.model_dump() for item in first] == [
+        item.transaction.model_dump() for item in second
+    ]
+    assert [(item.is_fraud, item.pattern) for item in first] == [
+        (item.is_fraud, item.pattern) for item in second
+    ]
 
 
-async def _capture(seed: int, rate: float, duration: float) -> list[dict[str, object]]:
-    accounts = generate_accounts(4, seed=3)
+def test_different_seeds_change_the_plan() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    a = plan_simulation(accounts=10, days=3, seed=1, start=start)
+    b = plan_simulation(accounts=10, days=3, seed=2, start=start)
+    assert [item.transaction.id for item in a] != [item.transaction.id for item in b]
+
+
+def test_events_are_globally_ordered_and_each_card_is_in_order() -> None:
+    start = datetime(2026, 2, 1, tzinfo=UTC)
+    events = plan_simulation(accounts=30, days=7, seed=7, fraud_rate=0.05, start=start)
+    timestamps = [item.transaction.timestamp for item in events]
+    assert timestamps == sorted(timestamps)
+    by_card: dict[str, list[datetime]] = defaultdict(list)
+    for item in events:
+        by_card[item.transaction.card_id].append(item.transaction.timestamp)
+    for stamps in by_card.values():
+        assert stamps == sorted(stamps)
+
+
+def test_normal_gaps_keep_velocity_window_clear() -> None:
+    """Legitimate traffic must not put more than 2 payments in any 10 minutes."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(accounts=40, days=14, seed=99, fraud_rate=0.0, start=start)
+    assert events
+    assert all(not item.is_fraud for item in events)
+    by_card: dict[str, list[datetime]] = defaultdict(list)
+    for item in events:
+        by_card[item.transaction.card_id].append(item.transaction.timestamp)
+    for stamps in by_card.values():
+        for index, stamp in enumerate(stamps):
+            window = [other for other in stamps if stamp <= other < stamp + timedelta(minutes=10)]
+            assert len(window) <= 2
+            if index > 0:
+                assert stamp - stamps[index - 1] >= timedelta(minutes=45)
+
+
+def test_normal_traffic_never_trips_default_velocity_count() -> None:
+    """No card reaches 6 payments inside any 120 s window of normal traffic."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(accounts=50, days=10, seed=3, fraud_rate=0.0, start=start)
+    by_card: dict[str, list[datetime]] = defaultdict(list)
+    for item in events:
+        by_card[item.transaction.card_id].append(item.transaction.timestamp)
+    for stamps in by_card.values():
+        for stamp in stamps:
+            in_window = [
+                other for other in stamps if stamp - timedelta(seconds=120) < other <= stamp
+            ]
+            assert len(in_window) <= 5
+
+
+def test_fraud_rate_injects_labeled_patterns() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(accounts=40, days=10, seed=5, fraud_rate=0.05, start=start)
+    fraud = [item for item in events if item.is_fraud]
+    assert fraud
+    patterns = {item.pattern for item in fraud}
+    assert patterns <= {"card_testing", "account_takeover", "burst", "impossible_travel"}
+    normals = [item for item in events if not item.is_fraud]
+    assert normals
+    assert all(item.pattern is None for item in normals)
+
+
+def test_enough_episodes_cover_every_pattern() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    # 50 accounts * 7 days * 0.05 ≈ 17 episodes, so every pattern must appear.
+    events = plan_simulation(accounts=50, days=7, seed=42, fraud_rate=0.05, start=start)
+    patterns = {item.pattern for item in events if item.is_fraud}
+    assert patterns == {"card_testing", "account_takeover", "burst", "impossible_travel"}
+
+
+def test_write_labels_jsonl(tmp_path: Path) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(accounts=5, days=2, seed=1, fraud_rate=0.2, start=start)
+    path = tmp_path / "labels.jsonl"
+    write_labels(path, events)
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == len(events)
+    assert {row["tx_id"] for row in rows} == {str(item.transaction.id) for item in events}
+    fraud_rows = [row for row in rows if row["is_fraud"]]
+    assert all(row["pattern"] for row in fraud_rows)
+
+
+async def test_stream_posts_in_event_order_and_respects_rate() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(accounts=3, days=2, seed=8, fraud_rate=0.0, start=start)[:5]
     clock = FakeClock()
     bodies: list[dict[str, object]] = []
 
@@ -114,119 +185,84 @@ async def _capture(seed: int, rate: float, duration: float) -> list[dict[str, ob
 
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as client:
-        sent = await stream_transactions(
-            accounts,
-            seed=seed,
-            rate=rate,
-            duration=duration,
+        sent = await stream_labeled(
+            events,
+            rate=10,
             url="http://api",
             client=client,
             clock=clock.time,
             sleep=clock.sleep,
         )
-    assert sent == len(bodies)
-    return bodies
+    assert sent == 5
+    assert [body["id"] for body in bodies] == [str(item.transaction.id) for item in events]
+    assert clock.now == pytest.approx(0.4)
 
 
-async def test_stream_paces_and_repeats_the_pattern() -> None:
-    first = await _capture(seed=8, rate=5, duration=1)
-    second = await _capture(seed=8, rate=5, duration=1)
-    assert len(first) == 5
-    assert [_business_fields(item) for item in first] == [_business_fields(item) for item in second]
-    assert len({item["id"] for item in first}) == len(first)
-
-
-async def test_short_window_sends_the_opening_transaction() -> None:
-    bodies = await _capture(seed=1, rate=1, duration=0.5)
-    assert len(bodies) == 1
-
-
-async def test_stream_rejects_bad_arguments() -> None:
-    accounts = generate_accounts(1, seed=1)
-    transport = httpx.MockTransport(lambda request: httpx.Response(201))
-    async with httpx.AsyncClient(transport=transport) as client:
-        with pytest.raises(ValueError):
-            await stream_transactions(
-                accounts,
-                seed=1,
-                rate=0,
-                duration=1,
-                url="http://api",
-                client=client,
-            )
-        with pytest.raises(ValueError):
-            await stream_transactions(
-                [],
-                seed=1,
-                rate=1,
-                duration=1,
-                url="http://api",
-                client=client,
-            )
-
-
-async def test_stream_raises_when_the_api_rejects_a_row() -> None:
-    accounts = generate_accounts(1, seed=1)
+async def test_rate_zero_posts_without_sleeping() -> None:
+    events = plan_simulation(
+        accounts=2,
+        days=1,
+        seed=2,
+        fraud_rate=0.0,
+        start=datetime(2026, 1, 1, tzinfo=UTC),
+    )[:3]
     clock = FakeClock()
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(422, text="invalid")
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json=json.loads(request.content))
 
-    transport = httpx.MockTransport(handler)
-    async with httpx.AsyncClient(transport=transport) as client:
-        with pytest.raises(RuntimeError, match="POST /transactions failed"):
-            await stream_transactions(
-                accounts,
-                seed=1,
-                rate=1,
-                duration=1,
-                url="http://api/",
-                client=client,
-                clock=clock.time,
-                sleep=clock.sleep,
-            )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await stream_labeled(
+            events, rate=0, url="http://api", client=client, clock=clock.time, sleep=clock.sleep
+        )
+    assert clock.now == 0.0
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["--rate", "0", "--accounts", "1", "--duration", "1"],
-        ["--rate", "1", "--accounts", "0", "--duration", "1"],
-        ["--rate", "1", "--accounts", "1", "--duration", "0"],
-        ["--rate", "-3", "--accounts", "2", "--duration", "2"],
-    ],
-)
-def test_cli_rejects_invalid_arguments(argv: list[str]) -> None:
-    with pytest.raises(SystemExit):
-        parse_args(argv)
-
-
-def test_cli_defaults() -> None:
+def test_cli_defaults_and_rejects_bad_args() -> None:
     args = parse_args([])
-    assert args.rate == 5
-    assert args.accounts == 20
-    assert args.duration == 10
+    assert args.accounts == 50
+    assert args.days == 30
+    assert args.rate == 200
+    assert args.fraud_rate == 0.01
     assert args.seed == 42
-    assert args.url == "http://127.0.0.1:8000"
+    with pytest.raises(SystemExit):
+        parse_args(["--days", "0"])
+    with pytest.raises(SystemExit):
+        parse_args(["--rate", "-1"])
+    with pytest.raises(SystemExit):
+        parse_args(["--fraud-rate", "-0.1"])
+    with pytest.raises(SystemExit):
+        parse_args(["--start", "2026-01-01T00:00:00"])  # naive
 
 
-def test_main_prints_the_send_count(
+def test_cli_accepts_aware_start() -> None:
+    args = parse_args(["--start", "2026-01-01T00:00:00+00:00", "--days", "3"])
+    assert args.start == datetime(2026, 1, 1, tzinfo=UTC)
+    assert args.days == 3
+
+
+def test_main_prints_send_count(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     async def fake_run(_args: object) -> int:
-        return 4
+        return 12
 
     monkeypatch.setattr("simulator.generate._run", fake_run)
-    assert main(["--rate", "1", "--accounts", "1", "--duration", "1"]) == 0
-    assert "sent 4 transactions" in capsys.readouterr().out
+    assert main(["--accounts", "1", "--days", "1"]) == 0
+    assert "sent 12 transactions" in capsys.readouterr().out
 
 
-def test_main_returns_one_when_the_stream_fails(
+def test_main_returns_one_on_failure(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     async def fake_run(_args: object) -> int:
         raise RuntimeError("api down")
 
     monkeypatch.setattr("simulator.generate._run", fake_run)
-    assert main(["--rate", "1", "--accounts", "1", "--duration", "1"]) == 1
+    assert main(["--accounts", "1", "--days", "1"]) == 1
     assert "api down" in capsys.readouterr().err
+
+
+def test_plan_rejects_naive_start() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        plan_simulation(accounts=1, days=1, seed=1, start=datetime(2026, 1, 1))

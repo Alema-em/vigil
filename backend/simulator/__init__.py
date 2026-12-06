@@ -1,1 +1,1 @@
-"""Normal-traffic transaction simulator."""
+"""Event-time transaction simulator and fraud injectors."""

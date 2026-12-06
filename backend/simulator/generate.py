@@ -1,192 +1,253 @@
-"""Stream realistic normal card traffic to POST /transactions.
+"""Event-time transaction simulator with optional fraud injection.
 
-Each account has a home city, a spend range, 3 to 8 usual merchants and 1 to 2
-devices. --seed fixes the account profiles and the sampling sequence. Transaction
-ids are random so the same seed can be inserted more than once.
+Each account generates normal payments as a daytime-weighted Poisson process
+(about 2 to 6 per day). A global priority queue merges every account's events by
+simulated timestamp so each card is always posted in order. --seed fixes the
+accounts, the event schedule, the timestamps and the transaction ids.
 
 Usage:
-    python -m simulator.generate --rate 5 --accounts 50 --duration 30 --seed 42
+    python -m simulator.generate --accounts 50 --days 7 --rate 200 --seed 42
 """
+
+from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import math
 import random
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from decimal import Decimal
-from uuid import uuid4
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
 import httpx
 
-from app.models import Transaction
-
-# Local jitter around a home city. 0.05 degrees is roughly 5 km.
-_JITTER_DEGREES = 0.05
-
-CITIES: tuple[tuple[str, float, float], ...] = (
-    ("New York", 40.7128, -74.0060),
-    ("Los Angeles", 34.0522, -118.2437),
-    ("Chicago", 41.8781, -87.6298),
-    ("Houston", 29.7604, -95.3698),
-    ("Phoenix", 33.4484, -112.0740),
-    ("Philadelphia", 39.9526, -75.1652),
-    ("San Antonio", 29.4241, -98.4936),
-    ("San Diego", 32.7157, -117.1611),
-    ("Dallas", 32.7767, -96.7970),
-    ("San Jose", 37.3382, -121.8863),
-    ("Austin", 30.2672, -97.7431),
-    ("Seattle", 47.6062, -122.3321),
-    ("Denver", 39.7392, -104.9903),
-    ("Miami", 25.7617, -80.1918),
-    ("Boston", 42.3601, -71.0589),
-    ("Atlanta", 33.7490, -84.3880),
+from simulator.accounts import Account, build_transaction, generate_accounts
+from simulator.fraud_patterns import (
+    PATTERNS,
+    FraudPattern,
+    LabeledTransaction,
+    inject_pattern,
 )
 
+# Re-export for older tests and external callers.
+__all__ = [
+    "Account",
+    "build_transaction",
+    "generate_accounts",
+    "main",
+    "parse_args",
+    "plan_simulation",
+    "stream_labeled",
+]
 
-@dataclass(frozen=True, slots=True)
-class Merchant:
-    merchant_id: str
-    category: str
-
-
-MERCHANT_POOL: tuple[Merchant, ...] = (
-    Merchant("northline_coffee", "coffee"),
-    Merchant("harbor_grocery", "grocery"),
-    Merchant("red_elm_pharmacy", "pharmacy"),
-    Merchant("kindling_books", "books"),
-    Merchant("metro_transit", "transit"),
-    Merchant("pine_street_diner", "restaurant"),
-    Merchant("brightline_fuel", "fuel"),
-    Merchant("cobalt_electronics", "electronics"),
-    Merchant("lumen_cinema", "entertainment"),
-    Merchant("westwind_apparel", "clothing"),
-    Merchant("anchor_hardware", "hardware"),
-    Merchant("fieldstone_market", "grocery"),
-    Merchant("copper_kettle", "restaurant"),
-    Merchant("summit_pharmacy", "pharmacy"),
-    Merchant("nightowl_convenience", "convenience"),
-    Merchant("blueheron_hotels", "lodging"),
-    Merchant("parcel_hub", "shipping"),
-    Merchant("oak_and_rye", "restaurant"),
-    Merchant("civic_parking", "parking"),
-    Merchant("fresh_current", "utilities"),
-    Merchant("marlowe_beauty", "personal_care"),
-    Merchant("trackside_sporting", "sporting"),
-    Merchant("paper_lantern", "gifts"),
-    Merchant("lowertown_bakery", "bakery"),
-)
+_NAMESPACE = UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+# Normal payments on one card stay at least this far apart so the velocity window
+# (5 payments / 120 s) is never tripped by legitimate traffic.
+_MIN_NORMAL_GAP = timedelta(minutes=45)
+_DAYTIME_HOURS = (8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)
+_EVENING_HOURS = (22, 23, 0, 1, 6, 7)
+_NIGHT_HOURS = (2, 3, 4, 5)
 
 
-@dataclass(frozen=True, slots=True)
-class Account:
-    account_id: str
-    card_id: str
-    home_city: str
-    home_lat: float
-    home_lon: float
-    spend_min: Decimal
-    spend_max: Decimal
-    merchants: tuple[Merchant, ...]
-    devices: tuple[str, ...]
+def _poisson(rng: random.Random, lam: float) -> int:
+    """Knuth's algorithm. Fine for λ up to about 6."""
+    if lam <= 0:
+        return 0
+    limit = math.exp(-lam)
+    count = 0
+    product = 1.0
+    while True:
+        product *= rng.random()
+        if product <= limit:
+            return count
+        count += 1
 
 
-def _money(value: float) -> Decimal:
-    return Decimal(str(round(value, 2))).quantize(Decimal("0.01"))
+def _sample_local_time(rng: random.Random, day: date, timezone: str) -> datetime:
+    """Pick a clock time on `day` with more mass during daytime in the home city."""
+    roll = rng.random()
+    if roll < 0.85:
+        hour = rng.choice(_DAYTIME_HOURS)
+    elif roll < 0.97:
+        hour = rng.choice(_EVENING_HOURS)
+    else:
+        hour = rng.choice(_NIGHT_HOURS)
+    minute = rng.randint(0, 59)
+    second = rng.randint(0, 59)
+    local = datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=ZoneInfo(timezone))
+    return local.astimezone(UTC)
 
 
-def generate_accounts(count: int, seed: int) -> list[Account]:
-    """Build `count` accounts. The same seed always returns the same profiles."""
-    if count < 1:
-        raise ValueError("accounts must be at least 1")
-    rng = random.Random(seed)
-    accounts: list[Account] = []
-    for index in range(count):
-        city, lat, lon = rng.choice(CITIES)
-        spend_min = _money(rng.uniform(5, 40))
-        spend_max = _money(float(spend_min) + rng.uniform(25, 200))
-        merchant_count = rng.randint(3, 8)
-        merchants = tuple(
-            sorted(rng.sample(MERCHANT_POOL, merchant_count), key=lambda item: item.merchant_id)
-        )
-        device_count = rng.randint(1, 2)
-        devices = tuple(f"dev_{index:05d}_{slot}" for slot in range(device_count))
-        accounts.append(
-            Account(
-                account_id=f"acc_{index:05d}",
-                card_id=f"card_{index:05d}",
-                home_city=city,
-                home_lat=lat,
-                home_lon=lon,
-                spend_min=spend_min,
-                spend_max=spend_max,
-                merchants=merchants,
-                devices=devices,
-            )
-        )
-    return accounts
+def _enforce_min_gap(times: list[datetime], gap: timedelta) -> list[datetime]:
+    """Drop candidates that would sit closer than `gap` to an earlier kept time."""
+    if not times:
+        return []
+    ordered = sorted(times)
+    kept = [ordered[0]]
+    for stamp in ordered[1:]:
+        if stamp - kept[-1] >= gap:
+            kept.append(stamp)
+    return kept
 
 
-def _sample_amount(rng: random.Random, low: Decimal, high: Decimal) -> Decimal:
-    low_f = float(low)
-    high_f = float(high)
-    if high_f <= low_f:
-        return low
-    drawn = math.exp(rng.uniform(math.log(low_f), math.log(high_f)))
-    amount = _money(drawn)
-    if amount < low:
-        return low
-    if amount > high:
-        return high
-    return amount
+def _id_factory(seed: int) -> Callable[[], UUID]:
+    counter = 0
+
+    def next_id() -> UUID:
+        nonlocal counter
+        counter += 1
+        return uuid5(_NAMESPACE, f"vigil:{seed}:{counter}")
+
+    return next_id
 
 
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return min(max(value, lower), upper)
-
-
-def build_transaction(
+def _normal_times(
     account: Account,
+    start: datetime,
+    days: int,
     rng: random.Random,
+) -> list[datetime]:
+    """Poisson arrivals per calendar day in the account's home time zone."""
+    local_tz = ZoneInfo(account.home_timezone)
+    local_start = start.astimezone(local_tz)
+    candidates: list[datetime] = []
+    for day_offset in range(days):
+        day = (local_start + timedelta(days=day_offset)).date()
+        for _ in range(_poisson(rng, account.daily_rate)):
+            stamp = _sample_local_time(rng, day, account.home_timezone)
+            if start <= stamp < start + timedelta(days=days):
+                candidates.append(stamp)
+    return _enforce_min_gap(candidates, _MIN_NORMAL_GAP)
+
+
+def _fraud_episodes(
+    accounts: Sequence[Account],
+    start: datetime,
+    days: int,
+    fraud_rate: float,
+    rng: random.Random,
+) -> list[tuple[Account, datetime, FraudPattern]]:
+    """About `fraud_rate` of accounts per day get one injected pattern.
+
+    When there are at least four episodes, every pattern appears at least once so
+    evaluation is not seed-dependent on which patterns showed up.
+    """
+    expected = len(accounts) * days * fraud_rate
+    # Round with a stochastic leftover so the long-run rate matches.
+    count = int(expected)
+    if rng.random() < (expected - count):
+        count += 1
+    episodes: list[tuple[Account, datetime, FraudPattern]] = []
+    if count == 0 or not accounts:
+        return episodes
+
+    # Keep fraud away from the very start/end so tails stay inside the window and
+    # most accounts already have a normal payment for geo to compare against.
+    earliest = 3600.0
+    latest = max(days * 86400 - 3600, earliest + 1)
+
+    def _episode(pattern: FraudPattern) -> tuple[Account, datetime, FraudPattern]:
+        account = rng.choice(list(accounts))
+        when = start + timedelta(seconds=rng.uniform(earliest, latest))
+        return account, when, pattern
+
+    patterns = list(PATTERNS)
+    if count >= len(patterns):
+        rng.shuffle(patterns)
+        for pattern in patterns:
+            episodes.append(_episode(pattern))
+        for _ in range(count - len(patterns)):
+            episodes.append(_episode(rng.choice(list(PATTERNS))))
+    else:
+        rng.shuffle(patterns)
+        for pattern in patterns[:count]:
+            episodes.append(_episode(pattern))
+    return episodes
+
+
+def plan_simulation(
     *,
-    when: datetime | None = None,
-) -> Transaction:
-    """One normal purchase: a usual merchant, a known device, near home."""
-    merchant = rng.choice(account.merchants)
-    device_id = rng.choice(account.devices)
-    amount = _sample_amount(rng, account.spend_min, account.spend_max)
-    lat = round(
-        _clamp(account.home_lat + rng.uniform(-_JITTER_DEGREES, _JITTER_DEGREES), -90, 90),
-        6,
+    accounts: int,
+    days: int,
+    seed: int,
+    fraud_rate: float = 0.01,
+    start: datetime | None = None,
+) -> list[LabeledTransaction]:
+    """Build the full labeled event list. Same seed → same accounts, events, timestamps, ids."""
+    if accounts < 1:
+        raise ValueError("accounts must be at least 1")
+    if days < 1:
+        raise ValueError("days must be at least 1")
+    if fraud_rate < 0:
+        raise ValueError("fraud_rate must not be negative")
+
+    window_start = start if start is not None else datetime.now(UTC) - timedelta(days=days)
+    if window_start.tzinfo is None:
+        raise ValueError("start must be timezone-aware")
+    window_start = window_start.astimezone(UTC)
+    window_end = window_start + timedelta(days=days)
+
+    profile_rng = random.Random(seed)
+    schedule_rng = random.Random(seed + 1)
+    fraud_rng = random.Random(seed + 2)
+    build_rng = random.Random(seed + 3)
+    next_id = _id_factory(seed)
+
+    account_list = generate_accounts(accounts, seed)
+    # Consume profile_rng so future extensions that share the stream stay stable.
+    _ = profile_rng.random()
+
+    labeled: list[LabeledTransaction] = []
+    for account in account_list:
+        for when in _normal_times(account, window_start, days, schedule_rng):
+            tx = build_transaction(account, build_rng, when=when, tx_id=next_id())
+            labeled.append(LabeledTransaction(transaction=tx, is_fraud=False, pattern=None))
+
+    for account, when, pattern in _fraud_episodes(
+        account_list, window_start, days, fraud_rate, fraud_rng
+    ):
+        if when >= window_end:
+            continue
+        labeled.extend(inject_pattern(pattern, account, when, fraud_rng, next_id))
+
+    # Drop anything that landed outside the window (fraud tails past --days).
+    labeled = [item for item in labeled if window_start <= item.transaction.timestamp < window_end]
+    labeled.sort(
+        key=lambda item: (
+            item.transaction.timestamp,
+            item.transaction.card_id,
+            str(item.transaction.id),
+        )
     )
-    lon = round(
-        _clamp(account.home_lon + rng.uniform(-_JITTER_DEGREES, _JITTER_DEGREES), -180, 180),
-        6,
-    )
-    timestamp = when if when is not None else datetime.now(UTC)
-    return Transaction(
-        id=uuid4(),
-        card_id=account.card_id,
-        account_id=account.account_id,
-        merchant_id=merchant.merchant_id,
-        merchant_category=merchant.category,
-        amount=amount,
-        currency="USD",
-        lat=lat,
-        lon=lon,
-        device_id=device_id,
-        timestamp=timestamp,
-    )
+    return labeled
+
+
+def write_labels(path: Path, events: Sequence[LabeledTransaction]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        for item in events:
+            handle.write(
+                json.dumps(
+                    {
+                        "tx_id": str(item.transaction.id),
+                        "is_fraud": item.is_fraud,
+                        "pattern": item.pattern,
+                    }
+                )
+                + "\n"
+            )
 
 
 async def wait_until_healthy(
     client: httpx.AsyncClient,
     url: str,
     *,
-    deadline_seconds: float = 30,
+    deadline_seconds: float = 60,
     sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> None:
     pause = sleep or asyncio.sleep
@@ -205,96 +266,116 @@ async def wait_until_healthy(
     raise RuntimeError(f"API at {base} did not become healthy: {last_error}")
 
 
-async def stream_transactions(
-    accounts: Sequence[Account],
+async def stream_labeled(
+    events: Sequence[LabeledTransaction],
     *,
-    seed: int,
     rate: float,
-    duration: float,
     url: str,
     client: httpx.AsyncClient,
     clock: Callable[[], float] | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> int:
-    """POST transactions at `rate` per second until `duration` seconds have passed.
-
-    The first transaction is sent immediately. Later ones are spaced by 1/rate.
-    Returns the number stored.
-    """
-    if rate <= 0:
-        raise ValueError("rate must be positive")
-    if duration <= 0:
-        raise ValueError("duration must be positive")
-    if not accounts:
-        raise ValueError("accounts must not be empty")
-
+    """POST events in event-time order. `rate` caps wall-clock posts per second (0 = unlimited)."""
+    if rate < 0:
+        raise ValueError("rate must not be negative")
     now = clock or time.perf_counter
     pause = sleep or asyncio.sleep
-    rng = random.Random(seed)
-    interval = 1.0 / rate
-    started = now()
-    deadline = started + duration
-    next_tick = started
-    sent = 0
+    interval = 0.0 if rate == 0 else 1.0 / rate
+    next_tick = now()
     endpoint = f"{url.rstrip('/')}/transactions"
-
-    while next_tick < deadline:
-        delay = next_tick - now()
-        if delay > 0:
-            await pause(delay)
-        account = rng.choice(list(accounts))
-        transaction = build_transaction(account, rng)
-        response = await client.post(endpoint, json=transaction.model_dump(mode="json"))
+    sent = 0
+    for item in events:
+        if interval > 0:
+            delay = next_tick - now()
+            if delay > 0:
+                await pause(delay)
+            next_tick += interval
+        response = await client.post(endpoint, json=item.transaction.model_dump(mode="json"))
         if response.status_code != 201:
             detail = response.text.strip() or f"status {response.status_code}"
             raise RuntimeError(f"POST /transactions failed: {detail}")
         sent += 1
-        next_tick += interval
     return sent
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Stream normal card traffic to Vigil")
-    parser.add_argument("--rate", type=float, default=5, help="transactions per second")
-    parser.add_argument("--accounts", type=int, default=20, help="number of simulated accounts")
-    parser.add_argument("--duration", type=float, default=10, help="how long to stream, in seconds")
-    parser.add_argument("--seed", type=int, default=42, help="RNG seed for a reproducible pattern")
+    parser = argparse.ArgumentParser(
+        description="Stream event-time card traffic (with optional fraud) to Vigil"
+    )
+    parser.add_argument("--accounts", type=int, default=50, help="number of simulated accounts")
+    parser.add_argument("--days", type=int, default=30, help="simulated days of traffic")
+    parser.add_argument(
+        "--rate",
+        type=float,
+        default=200,
+        help="max wall-clock posts per second (0 = as fast as the API answers)",
+    )
+    parser.add_argument(
+        "--start",
+        default=None,
+        help="ISO start of the simulated window (default: now minus --days)",
+    )
+    parser.add_argument("--seed", type=int, default=42, help="RNG seed for a reproducible run")
+    parser.add_argument(
+        "--fraud-rate",
+        type=float,
+        default=0.01,
+        help="expected fraud episodes per account per day",
+    )
     parser.add_argument("--url", default="http://127.0.0.1:8000", help="API base URL")
+    parser.add_argument(
+        "--labels",
+        default="data/labels.jsonl",
+        help="JSONL path for ground-truth labels",
+    )
     args = parser.parse_args(argv)
-    if args.rate <= 0:
-        parser.error("--rate must be positive")
     if args.accounts < 1:
         parser.error("--accounts must be at least 1")
-    if not math.isfinite(args.duration) or args.duration <= 0:
-        parser.error("--duration must be positive")
+    if args.days < 1:
+        parser.error("--days must be at least 1")
+    if args.rate < 0 or not math.isfinite(args.rate):
+        parser.error("--rate must be non-negative")
+    if args.fraud_rate < 0 or not math.isfinite(args.fraud_rate):
+        parser.error("--fraud-rate must be non-negative")
+    if args.start is not None:
+        try:
+            parsed = datetime.fromisoformat(args.start)
+        except ValueError:
+            parser.error("--start must be an ISO-8601 timestamp")
+        if parsed.tzinfo is None:
+            parser.error("--start must be timezone-aware")
+        args.start = parsed
     return args
 
 
 async def _run(args: argparse.Namespace) -> int:
-    accounts = generate_accounts(args.accounts, args.seed)
-    timeout = httpx.Timeout(10.0)
+    events = plan_simulation(
+        accounts=args.accounts,
+        days=args.days,
+        seed=args.seed,
+        fraud_rate=args.fraud_rate,
+        start=args.start,
+    )
+    labels_path = Path(args.labels)
+    write_labels(labels_path, events)
+    fraud_count = sum(1 for item in events if item.is_fraud)
+    print(
+        f"planned {len(events)} transactions "
+        f"({fraud_count} fraud) over {args.days}d / {args.accounts} accounts "
+        f"(seed {args.seed}); labels → {labels_path}",
+        file=sys.stderr,
+    )
+    timeout = httpx.Timeout(30.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         await wait_until_healthy(client, args.url)
-        print(
-            f"streaming {args.accounts} accounts at {args.rate} tx/s "
-            f"for {args.duration}s (seed {args.seed})",
-            file=sys.stderr,
-        )
-        return await stream_transactions(
-            accounts,
-            seed=args.seed,
-            rate=args.rate,
-            duration=args.duration,
-            url=args.url,
-            client=client,
-        )
+        return await stream_labeled(events, rate=args.rate, url=args.url, client=client)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         sent = asyncio.run(_run(args))
-    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+    except (httpx.HTTPError, RuntimeError, ValueError, OSError) as exc:
         print(f"simulator failed: {exc}", file=sys.stderr)
         return 1
     print(f"sent {sent} transactions")

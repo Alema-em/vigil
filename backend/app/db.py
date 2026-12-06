@@ -95,6 +95,16 @@ class RuleResultRow(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class GroundTruthRow(Base):
+    """Simulator labels. pattern is null for normal traffic."""
+
+    __tablename__ = "ground_truth"
+
+    tx_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    is_fraud: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
+    pattern: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+
 def init_engine(url: str) -> None:
     """Create the global async engine. SQLite uses one shared connection for tests."""
     global engine, session_factory

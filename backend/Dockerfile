@@ -9,6 +9,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
 COPY simulator ./simulator
+COPY scripts ./scripts
 COPY tests ./tests
 
 RUN pip install --no-cache-dir --upgrade pip \
