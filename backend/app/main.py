@@ -9,16 +9,22 @@ from app.config import get_settings
 from app.db import create_tables, dispose_engine, init_engine, ping
 from app.ingest import router
 from app.models import HealthResponse
+from app.redis_client import create_redis_client
+from app.rules import build_rule_engine
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     init_engine(settings.database_url)
     await create_tables()
+    # The client connects lazily, so the API starts even if Redis is not up yet.
+    redis_client = create_redis_client(settings)
+    app.state.rule_engine = build_rule_engine(redis_client, settings)
     try:
         yield
     finally:
+        await redis_client.aclose()
         await dispose_engine()
 
 

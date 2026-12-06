@@ -6,7 +6,19 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, Numeric, String, TextClause, Uuid, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    TextClause,
+    Uuid,
+    text,
+)
 from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -56,7 +68,7 @@ class TransactionRow(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    card_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    card_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     account_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     merchant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     merchant_category: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -66,6 +78,21 @@ class TransactionRow(Base):
     lon: Mapped[float] = mapped_column(nullable=False)
     device_id: Mapped[str] = mapped_column(String(64), nullable=False)
     timestamp: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, index=True)
+
+
+class RuleResultRow(Base):
+    """One row per rule per transaction. A transaction with no rows had no rules run."""
+
+    __tablename__ = "rule_results"
+    __table_args__ = (CheckConstraint("score >= 0 AND score <= 1", name="ck_rule_results_score"),)
+
+    transaction_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("transactions.id"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    triggered: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 def init_engine(url: str) -> None:
@@ -104,6 +131,11 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 async def create_tables() -> None:
     async with get_engine().begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        # create_all skips tables that already exist, so a database created in Phase 1 would
+        # never get this index. Alembic is not in the project yet, so add it explicitly.
+        await connection.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_transactions_card_id ON transactions (card_id)")
+        )
 
 
 async def ping() -> None:

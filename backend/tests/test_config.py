@@ -1,6 +1,7 @@
 """Settings come from the environment, with local defaults."""
 
 import pytest
+from pydantic import ValidationError
 
 from app.config import Settings
 
@@ -19,3 +20,46 @@ def test_environment_overrides_defaults(monkeypatch: pytest.MonkeyPatch) -> None
     settings = Settings()
     assert settings.database_url == "sqlite+aiosqlite:///:memory:"
     assert settings.redis_url == "redis://cache:6379/2"
+
+
+def test_rule_thresholds_default_to_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("VELOCITY_MAX_PAYMENTS", "VELOCITY_WINDOW_SECONDS", "GEO_MAX_SPEED_KMH"):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings()
+    assert settings.velocity_max_payments == 5
+    assert settings.velocity_window_seconds == 120
+    assert settings.geo_max_speed_kmh == 900
+    assert settings.geo_min_distance_km == 100
+    assert settings.amount_min_history == 10
+    assert settings.amount_sigma == 3
+
+
+def test_rule_thresholds_are_overridable_by_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VELOCITY_MAX_PAYMENTS", "8")
+    monkeypatch.setenv("VELOCITY_WINDOW_SECONDS", "60")
+    monkeypatch.setenv("GEO_MAX_SPEED_KMH", "700.5")
+    monkeypatch.setenv("AMOUNT_SIGMA", "4")
+    settings = Settings()
+    assert settings.velocity_max_payments == 8
+    assert settings.velocity_window_seconds == 60
+    assert settings.geo_max_speed_kmh == 700.5
+    assert settings.amount_sigma == 4
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("VELOCITY_MAX_PAYMENTS", "0"),
+        ("VELOCITY_WINDOW_SECONDS", "-1"),
+        ("GEO_MAX_SPEED_KMH", "0"),
+        ("AMOUNT_SIGMA", "0"),
+        ("AMOUNT_MIN_HISTORY", "0"),
+        ("STATE_TTL_SECONDS", "0"),
+    ],
+)
+def test_invalid_thresholds_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        Settings()
