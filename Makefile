@@ -39,7 +39,7 @@ dataset: reset
 	docker compose exec -T backend python -m simulator.generate --accounts 200 --days 30 --rate 0 --seed 7 --fraud-rate 0.02 --min-per-pattern 40 --start 2026-01-01T00:00:00+00:00 --labels /data/labels.jsonl --url http://127.0.0.1:8000
 
 train:
-	docker compose exec -T backend python -m app.ml.train --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --seed 42
+	docker compose exec -T backend python -m app.ml.train --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --fit-days 14 --seed 42
 
 eval-combined:
-	docker compose exec -T backend python -m scripts.eval_combined --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --output /docs/evaluation.md
+	docker compose exec -T backend python -m scripts.eval_combined --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --output /docs/evaluation.md --pr-curve /docs/pr_curve.png

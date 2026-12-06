@@ -73,8 +73,7 @@ def _assess(
     return combine_risk(
         results,
         anomaly,
-        rule_weight=settings.risk_rule_weight,
-        ml_weight=settings.risk_ml_weight,
+        ml_signal_scale=settings.risk_ml_signal_scale,
         medium_threshold=settings.risk_medium_threshold,
         high_threshold=settings.risk_high_threshold,
     )

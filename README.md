@@ -1,8 +1,8 @@
 # Vigil
 
-A real-time fraud monitor for card payments. Every payment is checked as it arrives against three rules, and the result is stored with the transaction. A traffic simulator with labeled fraud patterns lets the rules be measured, not just demonstrated.
+A real-time fraud monitor for card payments. Every payment is checked as it arrives against three rules and a calibrated IsolationForest anomaly score. A traffic simulator with labeled fraud patterns lets the stack be measured, not just demonstrated.
 
-Status: work in progress. The ingest API, rules engine, simulator and evaluation are done. The ML anomaly score, live alert stream and dashboard are next.
+Status: work in progress. Ingest, rules, simulator, calibrated ML scoring and evaluation are done. The live alert stream and dashboard are next.
 
 ## What it detects
 
@@ -12,7 +12,7 @@ Status: work in progress. The ingest API, rules engine, simulator and evaluation
 | Impossible travel | two payments too far apart for the time between them |
 | Amount outlier | a payment far above the account's normal spend |
 
-Details and design decisions are in [docs/architecture.md](docs/architecture.md).
+The forest adds signal on quieter patterns the rules miss (local takeover, low-and-slow). Details are in [docs/architecture.md](docs/architecture.md).
 
 ## Architecture
 
@@ -21,26 +21,29 @@ flowchart LR
     S[Simulator] -->|POST /transactions| A[FastAPI]
     A --> P[(Postgres)]
     A --> R[Rule engine]
+    A --> M[Calibrated IsolationForest]
     R <--> C[(Redis)]
     R --> P
+    M --> P
 ```
 
 - FastAPI with async SQLAlchemy and Postgres for storage
 - Redis holds the sliding windows and running statistics the rules need
-- Rules read and update their state atomically, using event time
+- Risk uses noisy-or: `risk = round(100 * (1 - (1 - max_rule) * (1 - 0.6 * anomaly)))`
 
 ## Run it
 
 Requires Docker.
 
 ```
-make up      # Postgres, Redis and the API
-make sim     # 50 accounts, 7 simulated days, with injected fraud
-make eval    # precision and recall against the labels
+make up             # Postgres, Redis and the API
+make dataset        # 200 accounts, 30 simulated days, labeled fraud
+make train          # fit forest on days 1–14; calibrate on 15–21
+make eval-combined  # rules / ML / combined / supervised on days 22–30
 make down
 ```
 
-`make reset` clears the database and Redis between runs.
+`make reset` clears the database and Redis between runs. `make sim` / `make eval` are smaller smoke runs.
 
 Tests and lint run outside Docker:
 
@@ -51,22 +54,27 @@ pytest
 ruff check .
 ```
 
-## Results so far
+## Results
 
-Rules only, on a small simulated run (50 accounts, 7 days, seed 42, 5 percent fraud rate):
+Held-out evaluation on the 30-day dataset (200 accounts, seed 7, ~2% fraud rate). Forest fit on days 1–14 normals, calibrated on days 15–21 normals, scored on days 22–30 (6233 transactions, 485 fraud, 70 episodes). Medium alert threshold: risk ≥ 40.
 
-| | Precision | Recall | F1 |
-| --- | --- | --- | --- |
-| Any rule triggered | 0.90 | 0.68 | 0.78 |
+| mode | precision | recall | F1 | FPR (normals) | episode recall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rules | 0.948 | 0.530 | 0.680 | 0.002 | 0.914 |
+| combined | 0.867 | 0.594 | 0.705 | 0.008 | 1.000 |
 
-The rules miss the quieter patterns: a card-testing sequence whose final large payment is not much above the account's history, and the first leg of a takeover that looks normal on its own. Those are the target for the ML score.
+Combined catches every held-out episode, including the six that rules missed (`account_takeover_local`, `low_and_slow`). Transaction precision stays above 0.85. A supervised HistGradientBoosting baseline on the same features plus rule scores reaches precision 0.993 / episode recall 1.0 and is reported only as a labeled ceiling — see [docs/decisions.md](docs/decisions.md).
+
+Full tables, ML operating points at 0.5/1/2% FPR, and per-pattern episode recall: [docs/evaluation.md](docs/evaluation.md).
+
+![ML-only precision–recall on the held-out window](docs/pr_curve.png)
 
 ## Roadmap
 
 - [x] Ingest API and storage
 - [x] Rules engine: velocity, impossible travel, amount outlier
 - [x] Event-time simulator with labeled fraud patterns and an evaluation script
-- [ ] Isolation Forest anomaly score and a combined risk score
+- [x] Calibrated IsolationForest, noisy-or risk, and held-out evaluation
 - [ ] Live alert stream over WebSocket and an alerts API
 - [ ] Dashboard
 - [ ] Linked-account graph and fraud ring detection
@@ -75,9 +83,10 @@ The rules miss the quieter patterns: a card-testing sequence whose final large p
 ## Layout
 
 ```
-backend/app/         API, models, rules engine
+backend/app/         API, models, rules, ML scoring
 backend/simulator/   traffic and fraud pattern generator
 backend/scripts/     evaluation
 backend/tests/       pytest suite
-docs/                architecture notes
+docs/                architecture, evaluation, decisions
+models/              trained IsolationForest + calibration
 ```

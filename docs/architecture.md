@@ -38,10 +38,27 @@ Design points:
 - **Redis down does not lose payments.** The transaction is committed first. If the rules fail, the transaction is kept with no rule results and the error is logged.
 - **Std floor.** The standard deviation is floored at 10 percent of the mean so an account with near-identical payments does not trigger on a one-cent difference.
 
+## Risk score
+
+Rules and the ML anomaly score are combined with noisy-or so they corroborate each other:
+
+```
+ml_signal = 0.6 * anomaly_score
+risk = round(100 * (1 - (1 - max_rule_score) * (1 - ml_signal)))
+```
+
+Levels: low < 40, medium 40–69, high ≥ 70. ML alone can reach medium (anomaly ≈ 0.67 → risk 40) but not high (anomaly 1.0 → risk 60). A rule hit plus a moderate ML signal reaches high.
+
+## ML anomaly score
+
+An IsolationForest is fit on normal traffic from days 1–14. Raw scores (`−decision_function`) are percentile-ranked against held-out normals from days 15–21 (never against the fit window). The empirical CDF maps to a 0–1 anomaly score so the 99th percentile of validation normals → 0.5 and the 99.9th → 0.9. Sorted calibration scores are stored next to the model. A missing model scores every transaction as 0 and logs a warning. Live ingest and offline evaluation call the same `AnomalyModel.anomaly_score`.
+
+A supervised HistGradientBoostingClassifier (six features plus the three rule scores) is trained only as a labeled reference ceiling. Production stays unsupervised because real systems have scarce labels. See `docs/decisions.md`.
+
 ## Simulator
 
-`backend/simulator` generates traffic in simulated time. Each account has a home city, a spend range, a few usual merchants and one or two devices, and makes 2 to 6 payments a day. Events from all accounts are merged into one queue by timestamp, so every card's payments arrive in order whatever the replay speed. Four fraud patterns are injected and labeled: card testing, account takeover, burst and impossible travel. A given seed reproduces the same accounts, events and timestamps.
+`backend/simulator` generates traffic in simulated time. Each account has a home city, a spend range, a few usual merchants and one or two devices, and makes 2 to 6 payments a day. Events from all accounts are merged into one queue by timestamp, so every card's payments arrive in order whatever the replay speed. Fraud patterns are injected and labeled (card testing, account takeover, velocity burst, impossible travel, and quieter variants). A given seed reproduces the same accounts, events and timestamps.
 
 ## Storage
 
-Postgres tables: `transactions`, `rule_results` (one row per rule per transaction) and `ground_truth` (labels loaded by the evaluation script).
+Postgres tables: `transactions` (includes `risk_score`, `risk_level`, `anomaly_score`), `rule_results` (one row per rule per transaction) and `ground_truth` (labels loaded by the evaluation script).

@@ -1,7 +1,10 @@
-"""Train an IsolationForest on normal traffic from the first N simulated days.
+"""Train a calibrated IsolationForest on normal traffic.
+
+Fit on days 1..fit_days (default 14). Calibrate on held-out normals from
+fit_days..train_days (default 15..21). Never calibrate on the fit window.
 
 Usage:
-    python -m app.ml.train --labels /data/labels.jsonl --days 30 --train-days 21
+    python -m app.ml.train --labels /data/labels.jsonl --train-days 21 --fit-days 14
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ import asyncio
 import logging
 import sys
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -28,7 +31,7 @@ from app.db import (
     get_session_factory,
     init_engine,
 )
-from app.ml.features import FEATURE_NAMES, features_from_history
+from app.ml.features import FEATURE_NAMES, FeatureVector, features_from_history
 from app.ml.model import DEFAULT_MODEL_PATH, save_anomaly_model
 from app.models import Transaction
 from scripts.eval_rules import load_ground_truth
@@ -53,46 +56,75 @@ def _to_model(row: TransactionRow) -> Transaction:
     return Transaction.model_validate(row)
 
 
-async def build_training_matrix(
+def iter_feature_rows(
+    rows: list[TransactionRow],
+    truth: dict[UUID, GroundTruthRow],
     *,
+    until: datetime,
+) -> list[tuple[TransactionRow, FeatureVector, bool]]:
+    """Walk history up to `until` and yield (row, features, is_normal_label)."""
+    by_account: dict[str, list[Transaction]] = defaultdict(list)
+    by_card: dict[str, list[Transaction]] = defaultdict(list)
+    out: list[tuple[TransactionRow, FeatureVector, bool]] = []
+    for row in rows:
+        if row.timestamp >= until:
+            break
+        tx = _to_model(row)
+        features = features_from_history(tx, by_account[tx.account_id], by_card[tx.card_id])
+        by_account[tx.account_id].append(tx)
+        by_card[tx.card_id].append(tx)
+        label = truth.get(row.id)
+        is_normal = label is not None and not label.is_fraud
+        out.append((row, features, is_normal))
+    return out
+
+
+async def build_fit_and_calibration(
+    *,
+    fit_days: int,
     train_days: int,
-) -> tuple[np.ndarray, int]:
-    """Features for normal-labeled transactions in [window_start, window_start + train_days)."""
+) -> tuple[np.ndarray, list[FeatureVector], datetime]:
+    """Return (fit_matrix, calibration_feature_vectors, window_start)."""
+    if fit_days < 1:
+        raise ValueError("fit_days must be at least 1")
+    if train_days <= fit_days:
+        raise ValueError("train_days must be greater than fit_days")
+
     rows, truth = await _load_rows()
     if not rows:
         raise RuntimeError("no transactions in the database; run make dataset first")
 
     window_start = min(row.timestamp for row in rows)
+    fit_end = window_start + timedelta(days=fit_days)
     train_end = window_start + timedelta(days=train_days)
 
-    by_account: dict[str, list[Transaction]] = defaultdict(list)
-    by_card: dict[str, list[Transaction]] = defaultdict(list)
-    vectors: list[list[float]] = []
+    fit_vectors: list[list[float]] = []
+    for _row, features, is_normal in iter_feature_rows(rows, truth, until=fit_end):
+        if is_normal:
+            fit_vectors.append(features.as_list())
 
-    for row in rows:
-        tx = _to_model(row)
-        if row.timestamp >= train_end:
-            # Still need to stop; later days are eval-only.
-            break
-        label = truth.get(row.id)
-        account_hist = list(by_account[tx.account_id])
-        card_hist = list(by_card[tx.card_id])
-        features = features_from_history(tx, account_hist, card_hist)
-        by_account[tx.account_id].append(tx)
-        by_card[tx.card_id].append(tx)
-        if label is not None and not label.is_fraud:
-            vectors.append(features.as_list())
-
-    if len(vectors) < 50:
+    if len(fit_vectors) < 50:
         raise RuntimeError(
-            f"only {len(vectors)} normal training rows in the first "
-            f"{train_days} days; need more data"
+            f"only {len(fit_vectors)} normal rows in the first {fit_days} days; need more data"
         )
-    return np.asarray(vectors, dtype=float), len(vectors)
+
+    # Rebuild history through the calibration window so features stay consistent,
+    # but only keep normals whose timestamp is in [fit_end, train_end).
+    cal_features: list[FeatureVector] = []
+    for row, features, is_normal in iter_feature_rows(rows, truth, until=train_end):
+        if is_normal and row.timestamp >= fit_end:
+            cal_features.append(features)
+
+    if len(cal_features) < 50:
+        raise RuntimeError(
+            f"only {len(cal_features)} normal calibration rows in days "
+            f"{fit_days + 1}..{train_days}; need more data"
+        )
+
+    return np.asarray(fit_vectors, dtype=float), cal_features, window_start
 
 
 def fit_isolation_forest(matrix: np.ndarray, *, seed: int = 42) -> IsolationForest:
-    # contamination='auto' lets the forest set an inlier threshold from the data.
     model = IsolationForest(
         n_estimators=200,
         max_samples="auto",
@@ -104,6 +136,12 @@ def fit_isolation_forest(matrix: np.ndarray, *, seed: int = 42) -> IsolationFore
     return model
 
 
+def calibration_raw_scores(estimator: IsolationForest, features: list[FeatureVector]) -> np.ndarray:
+    matrix = np.asarray([item.as_list() for item in features], dtype=float)
+    decisions = estimator.decision_function(matrix)
+    return np.sort(-decisions.astype(float))
+
+
 async def _async_main(args: argparse.Namespace) -> int:
     settings = get_settings()
     init_engine(args.database_url or settings.database_url)
@@ -112,12 +150,17 @@ async def _async_main(args: argparse.Namespace) -> int:
         if args.labels:
             loaded = await load_ground_truth(Path(args.labels))
             print(f"loaded {loaded} labels from {args.labels}", file=sys.stderr)
-        matrix, count = await build_training_matrix(train_days=args.train_days)
-        model = fit_isolation_forest(matrix, seed=args.seed)
-        path = save_anomaly_model(model, args.model)
+        fit_matrix, cal_features, _start = await build_fit_and_calibration(
+            fit_days=args.fit_days, train_days=args.train_days
+        )
+        model = fit_isolation_forest(fit_matrix, seed=args.seed)
+        cal_scores = calibration_raw_scores(model, cal_features)
+        path = save_anomaly_model(model, args.model, calibration_scores=cal_scores)
         print(
-            f"trained IsolationForest on {count} normal txs "
-            f"({len(FEATURE_NAMES)} features) → {path}",
+            f"trained IsolationForest on {len(fit_matrix)} normals "
+            f"(days 1..{args.fit_days}); calibrated on {len(cal_scores)} normals "
+            f"(days {args.fit_days + 1}..{args.train_days}); "
+            f"{len(FEATURE_NAMES)} features → {path}",
             file=sys.stderr,
         )
         return 0
@@ -126,15 +169,23 @@ async def _async_main(args: argparse.Namespace) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train Vigil's IsolationForest")
+    parser = argparse.ArgumentParser(description="Train Vigil's calibrated IsolationForest")
     parser.add_argument("--labels", default="/data/labels.jsonl")
     parser.add_argument("--model", default=str(DEFAULT_MODEL_PATH))
-    parser.add_argument("--train-days", type=int, default=21)
+    parser.add_argument("--train-days", type=int, default=21, help="end of labeled train window")
+    parser.add_argument(
+        "--fit-days",
+        type=int,
+        default=14,
+        help="forest is fit on days 1..fit-days; calibrate on fit-days+1..train-days",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--database-url", default=None)
     args = parser.parse_args(argv)
-    if args.train_days < 1:
-        parser.error("--train-days must be at least 1")
+    if args.fit_days < 1:
+        parser.error("--fit-days must be at least 1")
+    if args.train_days <= args.fit_days:
+        parser.error("--train-days must be greater than --fit-days")
     return args
 
 
