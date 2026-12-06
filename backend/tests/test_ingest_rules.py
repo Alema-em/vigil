@@ -138,13 +138,16 @@ async def test_redis_outage_still_stores_the_transaction_with_no_results(
         socket_timeout=0.2,
         decode_responses=True,
     )
-    original = app.state.rule_engine
+    original_engine = app.state.rule_engine
+    original_redis = app.state.redis
     app.state.rule_engine = build_rule_engine(dead, Settings())
+    app.state.redis = dead
     try:
         payload = _payload(0)
         response = await client.post("/transactions", json=payload)
     finally:
-        app.state.rule_engine = original
+        app.state.rule_engine = original_engine
+        app.state.redis = original_redis
         await dead.aclose()
 
     assert response.status_code == 201
@@ -157,6 +160,7 @@ async def test_redis_outage_still_stores_the_transaction_with_no_results(
         ).scalar_one()
     assert stored.card_id == "card_1"
     assert await _rule_rows(str(payload["id"])) == {}
+    assert stored.risk_score is not None
 
 
 async def test_engine_crash_is_logged_and_does_not_lose_the_transaction(
@@ -188,8 +192,10 @@ async def test_recovers_after_a_redis_outage(client: AsyncClient) -> None:
     # A fakeredis server that is switched off raises ConnectionError immediately.
     server = FakeServer()
     flaky = FakeAsyncRedis(server=server, decode_responses=True)
-    original = app.state.rule_engine
+    original_engine = app.state.rule_engine
+    original_redis = app.state.redis
     app.state.rule_engine = build_rule_engine(flaky, Settings())
+    app.state.redis = flaky
     try:
         server.connected = False
         outage = _payload(0)
@@ -199,7 +205,8 @@ async def test_recovers_after_a_redis_outage(client: AsyncClient) -> None:
         after = _payload(10)
         assert (await client.post("/transactions", json=after)).status_code == 201
     finally:
-        app.state.rule_engine = original
+        app.state.rule_engine = original_engine
+        app.state.redis = original_redis
         await flaky.aclose()
 
     assert await _rule_rows(str(outage["id"])) == {}

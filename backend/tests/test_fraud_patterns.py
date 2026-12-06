@@ -11,9 +11,11 @@ from simulator.cities import REMOTE_CITIES
 from simulator.fraud_patterns import (
     PATTERNS,
     inject_account_takeover,
+    inject_account_takeover_local,
     inject_burst,
     inject_card_testing,
     inject_impossible_travel,
+    inject_low_and_slow,
     inject_pattern,
 )
 
@@ -94,13 +96,55 @@ def test_impossible_travel_two_far_cities(account) -> None:
     )
 
 
+def test_account_takeover_local_stays_near_home(account) -> None:
+    import random
+
+    labeled = inject_account_takeover_local(account, START, random.Random(8), _ids())
+    assert len(labeled) == 2
+    assert all(item.pattern == "account_takeover_local" for item in labeled)
+    devices = {item.transaction.device_id for item in labeled}
+    assert devices.isdisjoint(account.devices)
+    for item in labeled:
+        assert (
+            haversine_km(
+                account.home_lat, account.home_lon, item.transaction.lat, item.transaction.lon
+            )
+            < 50
+        )
+    assert labeled[1].transaction.amount >= account.spend_max * 5
+
+
+def test_low_and_slow_shape(account) -> None:
+    import random
+
+    labeled = inject_low_and_slow(account, START, random.Random(9), _ids())
+    assert 6 <= len(labeled) <= 10
+    assert all(item.pattern == "low_and_slow" for item in labeled)
+    span = labeled[-1].transaction.timestamp - labeled[0].transaction.timestamp
+    assert timedelta(hours=3) <= span <= timedelta(hours=6)
+    devices = {item.transaction.device_id for item in labeled}
+    assert len(devices) == 1
+    assert devices.isdisjoint(account.devices)
+    known = {merchant.merchant_id for merchant in account.merchants}
+    assert all(item.transaction.merchant_id not in known for item in labeled)
+    for left, right in zip(labeled, labeled[1:], strict=False):
+        gap = right.transaction.timestamp - left.transaction.timestamp
+        assert gap >= timedelta(minutes=10)
+    assert all(item.transaction.amount >= account.spend_max * 2 for item in labeled)
+
+
 @pytest.mark.parametrize("pattern", PATTERNS)
 def test_inject_pattern_dispatch(pattern, account) -> None:
     import random
 
-    labeled = inject_pattern(pattern, account, START, random.Random(5), _ids())
+    labeled = inject_pattern(
+        pattern, account, START, random.Random(5), _ids(), episode_id="ep_test"
+    )
     assert labeled
-    assert all(item.pattern == pattern and item.is_fraud for item in labeled)
+    assert all(
+        item.pattern == pattern and item.is_fraud and item.episode_id == "ep_test"
+        for item in labeled
+    )
     assert labeled == sorted(labeled, key=lambda item: item.transaction.timestamp)
 
 

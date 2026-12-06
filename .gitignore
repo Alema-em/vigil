@@ -11,6 +11,6 @@ __pycache__/
 backend/.venv/
 data/
 dist/
+models/
 node_modules/
 postgres_data/
-

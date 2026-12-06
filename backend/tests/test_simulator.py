@@ -145,7 +145,14 @@ def test_fraud_rate_injects_labeled_patterns() -> None:
     fraud = [item for item in events if item.is_fraud]
     assert fraud
     patterns = {item.pattern for item in fraud}
-    assert patterns <= {"card_testing", "account_takeover", "burst", "impossible_travel"}
+    assert patterns <= {
+        "card_testing",
+        "account_takeover",
+        "account_takeover_local",
+        "burst",
+        "impossible_travel",
+        "low_and_slow",
+    }
     normals = [item for item in events if not item.is_fraud]
     assert normals
     assert all(item.pattern is None for item in normals)
@@ -153,10 +160,35 @@ def test_fraud_rate_injects_labeled_patterns() -> None:
 
 def test_enough_episodes_cover_every_pattern() -> None:
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    # 50 accounts * 7 days * 0.05 ≈ 17 episodes, so every pattern must appear.
-    events = plan_simulation(accounts=50, days=7, seed=42, fraud_rate=0.05, start=start)
+    events = plan_simulation(
+        accounts=50, days=7, seed=42, fraud_rate=0.05, start=start, min_per_pattern=1
+    )
     patterns = {item.pattern for item in events if item.is_fraud}
-    assert patterns == {"card_testing", "account_takeover", "burst", "impossible_travel"}
+    assert patterns == {
+        "card_testing",
+        "account_takeover",
+        "account_takeover_local",
+        "burst",
+        "impossible_travel",
+        "low_and_slow",
+    }
+
+
+def test_min_per_pattern_raises_episode_count() -> None:
+    from collections import Counter
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(
+        accounts=20, days=5, seed=1, fraud_rate=0.01, start=start, min_per_pattern=3
+    )
+    ep_patterns = {
+        item.episode_id: item.pattern
+        for item in events
+        if item.is_fraud and item.episode_id and item.pattern
+    }
+    per_pattern = Counter(ep_patterns.values())
+    assert all(count >= 3 for count in per_pattern.values())
+    assert len(ep_patterns) >= 3 * 6
 
 
 def test_write_labels_jsonl(tmp_path: Path) -> None:

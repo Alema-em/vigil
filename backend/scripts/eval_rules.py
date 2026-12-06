@@ -10,8 +10,8 @@ import argparse
 import asyncio
 import json
 import sys
+from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -26,97 +26,51 @@ from app.db import (
     get_session_factory,
     init_engine,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class Metrics:
-    precision: float | None
-    recall: float | None
-    f1: float | None
-    true_positives: int
-    false_positives: int
-    false_negatives: int
-    support: int
-
-
-def safe_div(numerator: float, denominator: float) -> float | None:
-    if denominator == 0:
-        return None
-    return numerator / denominator
-
-
-def compute_metrics(
-    *,
-    flagged: set[UUID],
-    fraud: set[UUID],
-    universe: set[UUID] | None = None,
-) -> Metrics:
-    """Precision/recall over `universe` (default: fraud ∪ flagged).
-
-    A transaction is a true positive when it is both fraud and flagged.
-    """
-    if universe is None:
-        universe = fraud | flagged
-    tp = len(fraud & flagged & universe)
-    fp = len((flagged - fraud) & universe)
-    fn = len((fraud - flagged) & universe)
-    precision = safe_div(tp, tp + fp)
-    recall = safe_div(tp, tp + fn)
-    if precision is None or recall is None or precision + recall == 0:
-        f1 = None
-    else:
-        f1 = 2 * precision * recall / (precision + recall)
-    return Metrics(
-        precision=precision,
-        recall=recall,
-        f1=f1,
-        true_positives=tp,
-        false_positives=fp,
-        false_negatives=fn,
-        support=len(fraud & universe),
-    )
-
-
-def _fmt(value: float | None) -> str:
-    if value is None:
-        return "  n/a"
-    return f"{value:6.3f}"
+from scripts.metrics_lib import Metrics, compute_metrics, episode_metrics, fmt
 
 
 def render_table(
     overall: Metrics,
     per_rule: Sequence[tuple[str, Metrics]],
-    per_pattern: Sequence[tuple[str, Metrics]],
+    per_pattern_tx: Sequence[tuple[str, Metrics]],
+    per_pattern_ep: Sequence[tuple[str, Metrics]],
+    overall_ep: Metrics,
 ) -> str:
     lines = [
         "Vigil rule evaluation",
         "",
-        "Overall (flagged = any rule triggered)",
-        f"  precision {_fmt(overall.precision)}   recall {_fmt(overall.recall)}"
-        f"   F1 {_fmt(overall.f1)}",
+        "Overall transaction-level (flagged = any rule triggered)",
+        f"  precision {fmt(overall.precision)}   recall {fmt(overall.recall)}"
+        f"   F1 {fmt(overall.f1)}",
         f"  TP={overall.true_positives}  FP={overall.false_positives}"
         f"  FN={overall.false_negatives}  fraud={overall.support}",
+        "",
+        f"Overall episode-level recall {fmt(overall_ep.recall)}"
+        f"  (caught {overall_ep.true_positives}/{overall_ep.support})",
         "",
         "Per rule",
         f"  {'rule':<12} {'P':>6} {'R':>6} {'F1':>6} {'TP':>5} {'FP':>5} {'FN':>5}",
     ]
     for name, metrics in per_rule:
         lines.append(
-            f"  {name:<12} {_fmt(metrics.precision)} {_fmt(metrics.recall)} "
-            f"{_fmt(metrics.f1)} {metrics.true_positives:5d} "
+            f"  {name:<12} {fmt(metrics.precision)} {fmt(metrics.recall)} "
+            f"{fmt(metrics.f1)} {metrics.true_positives:5d} "
             f"{metrics.false_positives:5d} {metrics.false_negatives:5d}"
         )
     lines.extend(
         [
             "",
-            "Per fraud pattern (recall only)",
-            f"  {'pattern':<20} {'recall':>6} {'caught':>7} {'total':>7}",
+            "Per fraud pattern",
+            f"  {'pattern':<22} {'tx R':>6} {'ep R':>6} {'ep caught':>10} {'episodes':>9}",
         ]
     )
-    for name, metrics in per_pattern:
-        caught = metrics.true_positives
-        total = metrics.support
-        lines.append(f"  {name:<20} {_fmt(metrics.recall)} {caught:7d} {total:7d}")
+    ep_by_name = dict(per_pattern_ep)
+    for name, tx_metrics in per_pattern_tx:
+        ep_metrics = ep_by_name.get(name)
+        ep_recall = fmt(ep_metrics.recall) if ep_metrics else "  n/a"
+        caught = ep_metrics.true_positives if ep_metrics else 0
+        total = ep_metrics.support if ep_metrics else 0
+        lines.append(f"  {name:<22} {fmt(tx_metrics.recall)} {ep_recall} {caught:10d} {total:9d}")
     return "\n".join(lines)
 
 
@@ -146,18 +100,26 @@ async def load_ground_truth(path: Path) -> int:
         await session.execute(delete(GroundTruthRow))
         for payload in rows:
             pattern = payload.get("pattern")
+            episode = payload.get("episode_id")
             session.add(
                 GroundTruthRow(
                     tx_id=UUID(str(payload["tx_id"])),
                     is_fraud=bool(payload["is_fraud"]),
                     pattern=str(pattern) if pattern else None,
+                    episode_id=str(episode) if episode else None,
                 )
             )
         await session.commit()
     return len(rows)
 
 
-async def evaluate() -> tuple[Metrics, list[tuple[str, Metrics]], list[tuple[str, Metrics]]]:
+async def evaluate() -> tuple[
+    Metrics,
+    list[tuple[str, Metrics]],
+    list[tuple[str, Metrics]],
+    list[tuple[str, Metrics]],
+    Metrics,
+]:
     factory = get_session_factory()
     async with factory() as session:
         truth = (await session.execute(select(GroundTruthRow))).scalars().all()
@@ -174,18 +136,43 @@ async def evaluate() -> tuple[Metrics, list[tuple[str, Metrics]], list[tuple[str
         flagged = {row.transaction_id for row in results if row.name == name and row.triggered}
         per_rule.append((name, compute_metrics(flagged=flagged, fraud=fraud, universe=universe)))
 
+    episode_members: dict[str, set[UUID]] = defaultdict(set)
+    episode_pattern: dict[str, str] = {}
+    for row in truth:
+        if row.episode_id and row.is_fraud:
+            episode_members[row.episode_id].add(row.tx_id)
+            if row.pattern:
+                episode_pattern[row.episode_id] = row.pattern
+
+    overall_ep = episode_metrics(
+        flagged_txs=any_flagged,
+        episode_members=episode_members,
+        fraud_episodes=episode_members.keys(),
+    )
+
     patterns = sorted({row.pattern for row in truth if row.is_fraud and row.pattern})
-    per_pattern: list[tuple[str, Metrics]] = []
+    per_pattern_tx: list[tuple[str, Metrics]] = []
+    per_pattern_ep: list[tuple[str, Metrics]] = []
     for pattern in patterns:
         pattern_fraud = {row.tx_id for row in truth if row.pattern == pattern}
-        # A pattern transaction is "caught" if any rule triggered on it.
-        per_pattern.append(
+        per_pattern_tx.append(
             (
                 pattern,
                 compute_metrics(flagged=any_flagged, fraud=pattern_fraud, universe=pattern_fraud),
             )
         )
-    return overall, per_rule, per_pattern
+        pattern_episodes = {episode for episode, name in episode_pattern.items() if name == pattern}
+        per_pattern_ep.append(
+            (
+                pattern,
+                episode_metrics(
+                    flagged_txs=any_flagged,
+                    episode_members=episode_members,
+                    fraud_episodes=pattern_episodes,
+                ),
+            )
+        )
+    return overall, per_rule, per_pattern_tx, per_pattern_ep, overall_ep
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -210,11 +197,10 @@ async def _async_main(args: argparse.Namespace) -> int:
     try:
         await create_tables()
         loaded = await load_ground_truth(Path(args.labels))
-        overall, per_rule, per_pattern = await evaluate()
-        # Make sure Postgres sees the new table even if the API started earlier.
+        overall, per_rule, per_pattern_tx, per_pattern_ep, overall_ep = await evaluate()
         async with get_session_factory()() as session:
             await session.execute(text("SELECT 1"))
-        print(render_table(overall, per_rule, per_pattern))
+        print(render_table(overall, per_rule, per_pattern_tx, per_pattern_ep, overall_ep))
         print(f"\nloaded {loaded} labels from {args.labels}", file=sys.stderr)
         return 0
     finally:

@@ -131,17 +131,22 @@ def _fraud_episodes(
     days: int,
     fraud_rate: float,
     rng: random.Random,
+    *,
+    min_per_pattern: int = 0,
 ) -> list[tuple[Account, datetime, FraudPattern]]:
     """About `fraud_rate` of accounts per day get one injected pattern.
 
-    When there are at least four episodes, every pattern appears at least once so
-    evaluation is not seed-dependent on which patterns showed up.
+    When there are enough episodes, every pattern appears at least once (and at
+    least `min_per_pattern` times when that is set) so evaluation is not starved.
+    account_takeover and account_takeover_local are separate patterns and are
+    sampled evenly, so the ATO family splits roughly 50/50.
     """
     expected = len(accounts) * days * fraud_rate
-    # Round with a stochastic leftover so the long-run rate matches.
     count = int(expected)
     if rng.random() < (expected - count):
         count += 1
+    if min_per_pattern > 0:
+        count = max(count, min_per_pattern * len(PATTERNS))
     episodes: list[tuple[Account, datetime, FraudPattern]] = []
     if count == 0 or not accounts:
         return episodes
@@ -157,12 +162,13 @@ def _fraud_episodes(
         return account, when, pattern
 
     patterns = list(PATTERNS)
-    if count >= len(patterns):
-        rng.shuffle(patterns)
+    guaranteed = min_per_pattern if min_per_pattern > 0 else (1 if count >= len(patterns) else 0)
+    if guaranteed > 0:
         for pattern in patterns:
-            episodes.append(_episode(pattern))
-        for _ in range(count - len(patterns)):
-            episodes.append(_episode(rng.choice(list(PATTERNS))))
+            for _ in range(guaranteed):
+                episodes.append(_episode(pattern))
+        for _ in range(max(0, count - len(episodes))):
+            episodes.append(_episode(rng.choice(patterns)))
     else:
         rng.shuffle(patterns)
         for pattern in patterns[:count]:
@@ -177,6 +183,7 @@ def plan_simulation(
     seed: int,
     fraud_rate: float = 0.01,
     start: datetime | None = None,
+    min_per_pattern: int = 0,
 ) -> list[LabeledTransaction]:
     """Build the full labeled event list. Same seed → same accounts, events, timestamps, ids."""
     if accounts < 1:
@@ -185,6 +192,8 @@ def plan_simulation(
         raise ValueError("days must be at least 1")
     if fraud_rate < 0:
         raise ValueError("fraud_rate must not be negative")
+    if min_per_pattern < 0:
+        raise ValueError("min_per_pattern must not be negative")
 
     window_start = start if start is not None else datetime.now(UTC) - timedelta(days=days)
     if window_start.tzinfo is None:
@@ -199,23 +208,33 @@ def plan_simulation(
     next_id = _id_factory(seed)
 
     account_list = generate_accounts(accounts, seed)
-    # Consume profile_rng so future extensions that share the stream stay stable.
     _ = profile_rng.random()
 
     labeled: list[LabeledTransaction] = []
     for account in account_list:
         for when in _normal_times(account, window_start, days, schedule_rng):
             tx = build_transaction(account, build_rng, when=when, tx_id=next_id())
-            labeled.append(LabeledTransaction(transaction=tx, is_fraud=False, pattern=None))
+            labeled.append(
+                LabeledTransaction(transaction=tx, is_fraud=False, pattern=None, episode_id=None)
+            )
 
+    episode_counter = 0
     for account, when, pattern in _fraud_episodes(
-        account_list, window_start, days, fraud_rate, fraud_rng
+        account_list,
+        window_start,
+        days,
+        fraud_rate,
+        fraud_rng,
+        min_per_pattern=min_per_pattern,
     ):
         if when >= window_end:
             continue
-        labeled.extend(inject_pattern(pattern, account, when, fraud_rng, next_id))
+        episode_counter += 1
+        episode_id = f"ep_{seed}_{episode_counter:05d}"
+        labeled.extend(
+            inject_pattern(pattern, account, when, fraud_rng, next_id, episode_id=episode_id)
+        )
 
-    # Drop anything that landed outside the window (fraud tails past --days).
     labeled = [item for item in labeled if window_start <= item.transaction.timestamp < window_end]
     labeled.sort(
         key=lambda item: (
@@ -237,6 +256,7 @@ def write_labels(path: Path, events: Sequence[LabeledTransaction]) -> None:
                         "tx_id": str(item.transaction.id),
                         "is_fraud": item.is_fraud,
                         "pattern": item.pattern,
+                        "episode_id": item.episode_id,
                     }
                 )
                 + "\n"
@@ -322,6 +342,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=0.01,
         help="expected fraud episodes per account per day",
     )
+    parser.add_argument(
+        "--min-per-pattern",
+        type=int,
+        default=0,
+        help="raise episode count so each pattern has at least this many episodes",
+    )
     parser.add_argument("--url", default="http://127.0.0.1:8000", help="API base URL")
     parser.add_argument(
         "--labels",
@@ -337,6 +363,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--rate must be non-negative")
     if args.fraud_rate < 0 or not math.isfinite(args.fraud_rate):
         parser.error("--fraud-rate must be non-negative")
+    if args.min_per_pattern < 0:
+        parser.error("--min-per-pattern must not be negative")
     if args.start is not None:
         try:
             parsed = datetime.fromisoformat(args.start)
@@ -355,6 +383,7 @@ async def _run(args: argparse.Namespace) -> int:
         seed=args.seed,
         fraud_rate=args.fraud_rate,
         start=args.start,
+        min_per_pattern=args.min_per_pattern,
     )
     labels_path = Path(args.labels)
     write_labels(labels_path, events)

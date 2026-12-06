@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     state_ttl_seconds: int = Field(default=7 * 24 * 3600, gt=0)
     velocity_ttl_multiplier: int = Field(default=2, ge=1)
 
+    # Combined risk. PLAN.md: low < 40, medium 40 to 69, high >= 70.
+    risk_medium_threshold: int = Field(default=40, ge=0, le=100)
+    risk_high_threshold: int = Field(default=70, ge=0, le=100)
+    risk_rule_weight: float = Field(default=0.6, ge=0, le=1)
+    risk_ml_weight: float = Field(default=0.4, ge=0, le=1)
+    anomaly_model_path: str = "models/isolation_forest.joblib"
+
 
 def get_settings() -> Settings:
     return Settings()

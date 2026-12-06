@@ -1,15 +1,20 @@
-"""POST /transactions: validate, store, run the rules, store the rule results."""
+"""POST /transactions: validate, store, run rules, score, store results."""
 
 import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings, get_settings
 from app.db import RuleResultRow, TransactionRow, get_session
+from app.ml.features import FeatureVector, features_from_redis
+from app.ml.model import AnomalyModel
 from app.models import Transaction
 from app.rules import RuleEngine, RuleResult
+from app.scoring import RiskAssessment, combine_risk
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +26,24 @@ def get_rule_engine(request: Request) -> RuleEngine:
     return engine
 
 
+def get_anomaly_model(request: Request) -> AnomalyModel:
+    model: AnomalyModel = request.app.state.anomaly_model
+    return model
+
+
+def get_redis(request: Request) -> Redis:
+    client: Redis = request.app.state.redis
+    return client
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 EngineDep = Annotated[RuleEngine, Depends(get_rule_engine)]
+ModelDep = Annotated[AnomalyModel, Depends(get_anomaly_model)]
+RedisDep = Annotated[Redis, Depends(get_redis)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 async def _run_rules(engine: RuleEngine, payload: Transaction) -> list[RuleResult]:
-    """Never raises for a rule or Redis problem: the stored transaction must not be lost."""
     try:
         return await engine.evaluate(payload)
     except Exception:
@@ -34,9 +51,43 @@ async def _run_rules(engine: RuleEngine, payload: Transaction) -> list[RuleResul
         return []
 
 
+async def _features(redis: Redis, payload: Transaction) -> FeatureVector:
+    try:
+        return await features_from_redis(redis, payload)
+    except Exception:
+        logger.exception("feature extraction failed for transaction %s", payload.id)
+        return FeatureVector((0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+
+
+def _assess(
+    results: list[RuleResult],
+    features: FeatureVector,
+    model: AnomalyModel,
+    settings: Settings,
+) -> RiskAssessment:
+    try:
+        anomaly = model.anomaly_score(features)
+    except Exception:
+        logger.exception("anomaly scoring failed")
+        anomaly = 0.0
+    return combine_risk(
+        results,
+        anomaly,
+        rule_weight=settings.risk_rule_weight,
+        ml_weight=settings.risk_ml_weight,
+        medium_threshold=settings.risk_medium_threshold,
+        high_threshold=settings.risk_high_threshold,
+    )
+
+
 @router.post("/transactions", status_code=201)
 async def create_transaction(
-    payload: Transaction, session: SessionDep, engine: EngineDep
+    payload: Transaction,
+    session: SessionDep,
+    engine: EngineDep,
+    model: ModelDep,
+    redis: RedisDep,
+    settings: SettingsDep,
 ) -> Transaction:
     row = TransactionRow(
         id=payload.id,
@@ -60,9 +111,13 @@ async def create_transaction(
     await session.refresh(row)
     stored = Transaction.model_validate(row)
 
-    # The transaction is committed first. Rules run only for a newly stored transaction,
-    # so a duplicate post (409) never touches Redis state.
     results = await _run_rules(engine, payload)
+    features = await _features(redis, payload)
+    assessment = _assess(results, features, model, settings)
+
+    row.risk_score = assessment.risk
+    row.risk_level = assessment.level
+    row.anomaly_score = assessment.anomaly_score
     if results:
         session.add_all(
             RuleResultRow(
@@ -74,5 +129,5 @@ async def create_transaction(
             )
             for result in results
         )
-        await session.commit()
+    await session.commit()
     return stored

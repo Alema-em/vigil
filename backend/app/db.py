@@ -78,6 +78,9 @@ class TransactionRow(Base):
     lon: Mapped[float] = mapped_column(nullable=False)
     device_id: Mapped[str] = mapped_column(String(64), nullable=False)
     timestamp: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, index=True)
+    risk_score: Mapped[int | None] = mapped_column(nullable=True)
+    risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    anomaly_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class RuleResultRow(Base):
@@ -103,6 +106,7 @@ class GroundTruthRow(Base):
     tx_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     is_fraud: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
     pattern: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    episode_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
 
 def init_engine(url: str) -> None:
@@ -141,11 +145,23 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 async def create_tables() -> None:
     async with get_engine().begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-        # create_all skips tables that already exist, so a database created in Phase 1 would
-        # never get this index. Alembic is not in the project yet, so add it explicitly.
+        # create_all skips tables that already exist, so a database created before this index
+        # existed would never get it. There is no Alembic yet, so add it explicitly.
         await connection.execute(
             text("CREATE INDEX IF NOT EXISTS ix_transactions_card_id ON transactions (card_id)")
         )
+        # create_all will not add columns to tables that already exist (Phase 1/2/3 DBs).
+        from contextlib import suppress
+
+        for statement in (
+            "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS risk_score INTEGER",
+            "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS risk_level VARCHAR(16)",
+            "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS anomaly_score FLOAT",
+            "ALTER TABLE ground_truth ADD COLUMN IF NOT EXISTS episode_id VARCHAR(64)",
+        ):
+            # SQLite in-memory tests already have the full schema from create_all.
+            with suppress(Exception):
+                await connection.execute(text(statement))
 
 
 async def ping() -> None:
