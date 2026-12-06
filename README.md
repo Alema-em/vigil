@@ -63,11 +63,17 @@ Held-out evaluation on the 30-day dataset (200 accounts, seed 7, ~2% fraud rate)
 | rules | 0.948 | 0.530 | 0.680 | 0.002 | 0.914 |
 | combined | 0.867 | 0.594 | 0.705 | 0.008 | 1.000 |
 
-Combined catches every held-out episode, including the six that rules missed (`account_takeover_local`, `low_and_slow`). Transaction precision stays above 0.85. A supervised HistGradientBoosting baseline on the same features plus rule scores reaches precision 0.993 / episode recall 1.0 and is reported only as a labeled ceiling — see [docs/decisions.md](docs/decisions.md).
+Combined catches all 70 held-out episodes, including the six that rules missed (`account_takeover_local`, `low_and_slow`). Transaction precision stays above 0.85. With 70 episodes a perfect score still leaves real uncertainty, so read it as strong evidence and not as a guarantee. A supervised HistGradientBoosting baseline on the same features plus rule scores reaches precision 0.993 / episode recall 1.0 and is reported only as a labeled ceiling — see [docs/decisions.md](docs/decisions.md).
 
 Full tables, ML operating points at 0.5/1/2% FPR, and per-pattern episode recall: [docs/evaluation.md](docs/evaluation.md).
 
 ![ML-only precision–recall on the held-out window](docs/pr_curve.png)
+
+## Limitations
+
+- All data is synthetic. The fraud patterns come from the same simulator that was used to design the rules and features, so these numbers show the system works on known patterns and say little about real card fraud.
+- Real transaction streams have noisier customers, delayed labels and fraud that adapts to the detectors.
+- Rule thresholds were set by hand and the forest was not tuned beyond one calibration window.
 
 ## Roadmap
 
