@@ -1,0 +1,14 @@
+*.egg-info/
+*.joblib
+*.pyc
+.DS_Store
+.eggs/
+.env
+.pytest_cache/
+.ruff_cache/
+.venv/
+__pycache__/
+backend/.venv/
+dist/
+node_modules/
+postgres_data/

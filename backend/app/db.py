@@ -1,0 +1,117 @@
+"""Async SQLAlchemy engine and the transactions table."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import CheckConstraint, DateTime, Numeric, String, TextClause, Uuid, text
+from sqlalchemy.engine import Dialect
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.types import TypeDecorator
+
+engine: AsyncEngine | None = None
+session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TZDateTime(TypeDecorator[datetime]):
+    """Store timezone-aware datetimes and always return UTC."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+            raise ValueError("timestamp must be timezone-aware")
+        return value.astimezone(UTC)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+
+class TransactionRow(Base):
+    __tablename__ = "transactions"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_transactions_amount_positive"),
+        CheckConstraint("lat >= -90 AND lat <= 90", name="ck_transactions_lat"),
+        CheckConstraint("lon >= -180 AND lon <= 180", name="ck_transactions_lon"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    card_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    merchant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    merchant_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    lat: Mapped[float] = mapped_column(nullable=False)
+    lon: Mapped[float] = mapped_column(nullable=False)
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, index=True)
+
+
+def init_engine(url: str) -> None:
+    """Create the global async engine. SQLite uses one shared connection for tests."""
+    global engine, session_factory
+    kwargs: dict[str, Any] = {}
+    if url.startswith("sqlite"):
+        kwargs["poolclass"] = StaticPool
+        kwargs["connect_args"] = {"check_same_thread": False}
+    else:
+        kwargs["pool_pre_ping"] = True
+    engine = create_async_engine(url, **kwargs)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def dispose_engine() -> None:
+    global engine, session_factory
+    if engine is not None:
+        await engine.dispose()
+    engine = None
+    session_factory = None
+
+
+def get_engine() -> AsyncEngine:
+    if engine is None:
+        raise RuntimeError("database is not initialized")
+    return engine
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    if session_factory is None:
+        raise RuntimeError("database is not initialized")
+    return session_factory
+
+
+async def create_tables() -> None:
+    async with get_engine().begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+
+async def ping() -> None:
+    statement: TextClause = text("SELECT 1")
+    async with get_session_factory()() as session:
+        await session.execute(statement)
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    async with get_session_factory()() as session:
+        yield session
