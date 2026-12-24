@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # ml_signal = scale * anomaly; scale 0.6 means ML alone never reaches high.
     risk_ml_signal_scale: float = Field(default=0.6, ge=0, le=1)
     anomaly_model_path: str = "models/isolation_forest.joblib"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
+
+    def cors_origin_list(self) -> list[str]:
+        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
 
 def get_settings() -> Settings:

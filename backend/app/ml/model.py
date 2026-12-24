@@ -26,6 +26,8 @@ class AnomalyModel:
         estimator: Any | None = None,
         *,
         calibration_scores: np.ndarray | None = None,
+        feature_means: Sequence[float] | np.ndarray | None = None,
+        feature_stds: Sequence[float] | np.ndarray | None = None,
         path: Path | None = None,
     ) -> None:
         self._estimator = estimator
@@ -36,6 +38,20 @@ class AnomalyModel:
         )
         if self._calibration is not None:
             self._calibration.sort()
+        self._feature_means = (
+            [float(x) for x in feature_means] if feature_means is not None else None
+        )
+        self._feature_stds = [float(x) for x in feature_stds] if feature_stds is not None else None
+        if (
+            self._feature_means is not None
+            and self._feature_stds is not None
+            and (
+                len(self._feature_means) != len(FEATURE_NAMES)
+                or len(self._feature_stds) != len(FEATURE_NAMES)
+            )
+        ):
+            self._feature_means = None
+            self._feature_stds = None
         self._path = path
 
     @property
@@ -45,6 +61,14 @@ class AnomalyModel:
     @property
     def calibration_scores(self) -> np.ndarray | None:
         return None if self._calibration is None else self._calibration.copy()
+
+    @property
+    def feature_means(self) -> list[float] | None:
+        return None if self._feature_means is None else list(self._feature_means)
+
+    @property
+    def feature_stds(self) -> list[float] | None:
+        return None if self._feature_stds is None else list(self._feature_stds)
 
     def raw_score(self, features: FeatureVector) -> float:
         """Uncalibrated anomaly strength: -decision_function."""
@@ -82,12 +106,24 @@ def load_anomaly_model(path: Path | str | None = None) -> AnomalyModel:
                 "model at %s has no calibration_scores; scoring every tx as 0.0", model_path
             )
             return AnomalyModel(path=model_path)
+        feature_stats = payload.get("feature_stats")
+        means = None
+        stds = None
+        if isinstance(feature_stats, dict):
+            means = feature_stats.get("means")
+            stds = feature_stats.get("stds")
         logger.info(
             "loaded anomaly model from %s (%d calibration scores)",
             model_path,
             len(calibration),
         )
-        return AnomalyModel(estimator, calibration_scores=calibration, path=model_path)
+        return AnomalyModel(
+            estimator,
+            calibration_scores=calibration,
+            feature_means=means,
+            feature_stds=stds,
+            path=model_path,
+        )
     except Exception:
         logger.exception("failed to load anomaly model from %s; scoring as 0.0", model_path)
         return AnomalyModel(path=model_path)
@@ -98,18 +134,23 @@ def save_anomaly_model(
     path: Path | str,
     *,
     calibration_scores: Sequence[float] | np.ndarray,
+    feature_means: Sequence[float] | np.ndarray | None = None,
+    feature_stds: Sequence[float] | np.ndarray | None = None,
 ) -> Path:
     model_path = Path(path)
     model_path.parent.mkdir(parents=True, exist_ok=True)
     scores = np.asarray(list(calibration_scores), dtype=float)
     scores.sort()
-    joblib.dump(
-        {
-            "model": estimator,
-            "feature_names": list(FEATURE_NAMES),
-            "calibration_scores": scores,
-            "mapping": {"p99": 0.5, "p999": 0.9},
-        },
-        model_path,
-    )
+    payload: dict[str, Any] = {
+        "model": estimator,
+        "feature_names": list(FEATURE_NAMES),
+        "calibration_scores": scores,
+        "mapping": {"p99": 0.5, "p999": 0.9},
+    }
+    if feature_means is not None and feature_stds is not None:
+        payload["feature_stats"] = {
+            "means": [float(x) for x in feature_means],
+            "stds": [float(x) for x in feature_stds],
+        }
+    joblib.dump(payload, model_path)
     return model_path

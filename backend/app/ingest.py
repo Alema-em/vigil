@@ -8,13 +8,16 @@ from redis.asyncio import Redis
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.alerts import item_from_rows
 from app.config import Settings, get_settings
-from app.db import RuleResultRow, TransactionRow, get_session
+from app.db import AlertRow, RuleResultRow, TransactionRow, get_session
 from app.ml.features import FeatureVector, features_from_redis
 from app.ml.model import AnomalyModel
+from app.ml.reasons import alert_reasons
 from app.models import Transaction
 from app.rules import RuleEngine, RuleResult
 from app.scoring import RiskAssessment, combine_risk
+from app.ws import publish_alert
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +82,13 @@ def _assess(
     )
 
 
+async def _publish_after_commit(redis: Redis, item: dict[str, object]) -> None:
+    try:
+        await publish_alert(redis, item)
+    except Exception:
+        logger.exception("failed to publish alert; ingest response is unchanged")
+
+
 @router.post("/transactions", status_code=201)
 async def create_transaction(
     payload: Transaction,
@@ -128,5 +138,31 @@ async def create_transaction(
             )
             for result in results
         )
+
+    alert_row: AlertRow | None = None
+    if assessment.level in ("medium", "high"):
+        reasons = alert_reasons(
+            assessment.reasons,
+            features,
+            assessment.anomaly_score,
+            means=model.feature_means,
+            stds=model.feature_stds,
+        )
+        alert_row = AlertRow(
+            transaction_id=payload.id,
+            risk=assessment.risk,
+            level=assessment.level,
+            reasons=reasons,
+            status="open",
+        )
+        session.add(alert_row)
+
     await session.commit()
+
+    if alert_row is not None:
+        await session.refresh(alert_row)
+        await session.refresh(row)
+        item = item_from_rows(alert_row, row)
+        await _publish_after_commit(redis, item.model_dump(mode="json"))
+
     return stored

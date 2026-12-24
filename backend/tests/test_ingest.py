@@ -13,7 +13,10 @@ from tests.helpers import transaction_payload
 async def test_health(client: AsyncClient) -> None:
     response = await client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    body = response.json()
+    assert body["status"] == "ok"
+    assert "model_ready" in body
+    assert isinstance(body["model_ready"], bool)
 
 
 async def test_post_persists_transaction(client: AsyncClient) -> None:

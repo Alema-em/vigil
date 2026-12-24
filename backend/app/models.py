@@ -13,6 +13,7 @@ _ID_MAX = 64
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]
+    model_ready: bool
 
 
 class Transaction(BaseModel):

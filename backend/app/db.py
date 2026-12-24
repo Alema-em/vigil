@@ -7,18 +7,24 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
+    Index,
+    Integer,
     Numeric,
     String,
     Text,
     TextClause,
     Uuid,
+    func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -78,6 +84,9 @@ class TransactionRow(Base):
     lon: Mapped[float] = mapped_column(nullable=False)
     device_id: Mapped[str] = mapped_column(String(64), nullable=False)
     timestamp: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, index=True)
+    ingested_at: Mapped[datetime] = mapped_column(
+        TZDateTime(), nullable=False, server_default=func.now(), index=True
+    )
     risk_score: Mapped[int | None] = mapped_column(nullable=True)
     risk_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
     anomaly_score: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -107,6 +116,40 @@ class GroundTruthRow(Base):
     is_fraud: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
     pattern: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     episode_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+
+class AlertRow(Base):
+    """One alert per medium or high transaction. Paginate by id, not event time."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        CheckConstraint("level IN ('medium', 'high')", name="ck_alerts_level"),
+        CheckConstraint(
+            "status IN ('open', 'true_positive', 'false_positive')",
+            name="ck_alerts_status",
+        ),
+        Index("ix_alerts_status_id", "status", "id"),
+        Index("ix_alerts_level_id", "level", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    transaction_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("transactions.id"), unique=True, nullable=False
+    )
+    risk: Mapped[int] = mapped_column(Integer, nullable=False)
+    level: Mapped[str] = mapped_column(String(16), nullable=False)
+    reasons: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    created_at: Mapped[datetime] = mapped_column(
+        TZDateTime(), nullable=False, server_default=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 def init_engine(url: str) -> None:
@@ -157,7 +200,10 @@ async def create_tables() -> None:
             "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS risk_score INTEGER",
             "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS risk_level VARCHAR(16)",
             "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS anomaly_score FLOAT",
+            "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS "
+            "ingested_at TIMESTAMPTZ DEFAULT NOW()",
             "ALTER TABLE ground_truth ADD COLUMN IF NOT EXISTS episode_id VARCHAR(64)",
+            "CREATE INDEX IF NOT EXISTS ix_transactions_ingested_at ON transactions (ingested_at)",
         ):
             # SQLite in-memory tests already have the full schema from create_all.
             with suppress(Exception):

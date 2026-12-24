@@ -155,7 +155,15 @@ async def _async_main(args: argparse.Namespace) -> int:
         )
         model = fit_isolation_forest(fit_matrix, seed=args.seed)
         cal_scores = calibration_raw_scores(model, cal_features)
-        path = save_anomaly_model(model, args.model, calibration_scores=cal_scores)
+        means = fit_matrix.mean(axis=0)
+        stds = np.maximum(fit_matrix.std(axis=0), 1e-6)
+        path = save_anomaly_model(
+            model,
+            args.model,
+            calibration_scores=cal_scores,
+            feature_means=means,
+            feature_stds=stds,
+        )
         print(
             f"trained IsolationForest on {len(fit_matrix)} normals "
             f"(days 1..{args.fit_days}); calibrated on {len(cal_scores)} normals "

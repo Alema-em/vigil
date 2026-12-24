@@ -1,4 +1,4 @@
-.PHONY: up down test sim lint reset eval dataset train eval-combined
+.PHONY: up down test sim lint reset eval dataset train eval-combined demo watch
 
 ifeq ($(OS),Windows_NT)
 VENV_PYTHON := backend/.venv/Scripts/python.exe
@@ -29,7 +29,7 @@ sim:
 	docker compose exec -T backend python -m simulator.generate --accounts 50 --days 7 --rate 200 --seed 42 --fraud-rate 0.05 --labels /data/labels.jsonl --url http://127.0.0.1:8000
 
 reset:
-	docker compose exec -T postgres psql -U vigil -d vigil -c "TRUNCATE TABLE rule_results, ground_truth, transactions RESTART IDENTITY CASCADE;"
+	docker compose exec -T postgres psql -U vigil -d vigil -c "TRUNCATE TABLE alerts, rule_results, ground_truth, transactions RESTART IDENTITY CASCADE;"
 	docker compose exec -T redis redis-cli FLUSHDB
 
 eval:
@@ -43,3 +43,11 @@ train:
 
 eval-combined:
 	docker compose exec -T backend python -m scripts.eval_combined --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --output /docs/evaluation.md --pr-curve /docs/pr_curve.png
+
+demo:
+	cd backend && $(PY) -c "from pathlib import Path; import sys; p=Path('../models/isolation_forest.joblib'); sys.exit(0 if p.is_file() else (sys.stderr.write('no trained model in models/; run make dataset && make train\n') or 1))"
+	$(MAKE) reset
+	docker compose exec -T backend python -m simulator.generate --accounts 100 --days 5 --rate 15 --seed 42 --fraud-rate 0.05 --labels /data/labels.jsonl --url http://127.0.0.1:8000
+
+watch:
+	cd backend && $(PY) -m scripts.watch_alerts --url ws://127.0.0.1:8000/ws/alerts

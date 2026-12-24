@@ -95,3 +95,36 @@ def test_live_and_offline_scoring_parity(tmp_path: Path) -> None:
 def test_empty_model_wrapper() -> None:
     model = AnomalyModel()
     assert model.anomaly_score(_vector(1, 1, 1, 1, 1, 1)) == 0.0
+
+
+def test_old_artifact_without_feature_stats_still_loads(tmp_path: Path) -> None:
+    rng = np.random.default_rng(2)
+    data = rng.normal(size=(80, 6))
+    estimator = IsolationForest(random_state=2).fit(data)
+    cal = np.sort(-estimator.decision_function(data))
+    path = save_anomaly_model(estimator, tmp_path / "old.joblib", calibration_scores=cal)
+    model = load_anomaly_model(path)
+    assert model.is_ready
+    assert model.feature_means is None
+    assert model.feature_stds is None
+    score = model.anomaly_score(FeatureVector(tuple(float(x) for x in data[0])))
+    assert 0.0 <= score <= 1.0
+
+
+def test_feature_stats_round_trip(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+    data = rng.normal(size=(80, 6))
+    estimator = IsolationForest(random_state=3).fit(data)
+    cal = np.sort(-estimator.decision_function(data))
+    means = data.mean(axis=0)
+    stds = data.std(axis=0)
+    path = save_anomaly_model(
+        estimator,
+        tmp_path / "stats.joblib",
+        calibration_scores=cal,
+        feature_means=means,
+        feature_stds=stds,
+    )
+    model = load_anomaly_model(path)
+    assert model.feature_means is not None
+    assert len(model.feature_means) == 6

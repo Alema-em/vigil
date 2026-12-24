@@ -5,6 +5,9 @@ Vigil scores every card payment as it arrives and stores the result next to the 
 ```
 simulator -> POST /transactions -> Postgres (transaction)
                                 -> rule engine (Redis state) -> Postgres (rule results)
+                                -> calibrated forest -> risk 0-100
+                                -> alert row if medium or high
+                                -> Redis pub/sub vigil:alerts -> WebSocket clients
 ```
 
 ## Transaction
@@ -59,6 +62,28 @@ A supervised HistGradientBoostingClassifier (six features plus the three rule sc
 
 `backend/simulator` generates traffic in simulated time. Each account has a home city, a spend range, a few usual merchants and one or two devices, and makes 2 to 6 payments a day. Events from all accounts are merged into one queue by timestamp, so every card's payments arrive in order whatever the replay speed. Fraud patterns are injected and labeled (card testing, account takeover, velocity burst, impossible travel, and quieter variants). A given seed reproduces the same accounts, events and timestamps.
 
+## Alerts
+
+An alert is any transaction whose combined risk is medium or high. There is one alert per transaction. Alert ids are a bigint identity, so the feed paginates by id rather than by the simulated event timestamp.
+
+Reasons are the triggered rule strings, plus up to two feature reasons when the anomaly score is at least 0.5. Feature reasons compare the live vector with the mean and standard deviation of the training normals stored in the model artifact. An older artifact without those stats still loads; ML reasons then fall back to a single generic sentence.
+
+`GET /alerts` returns `{items, next_cursor}` with keyset pagination (`id` below the cursor, newest first). Filters: `level` and `status`. `GET /alerts/{id}` adds the full payment, rule results, anomaly score and the account's previous 20 payments. `POST /alerts/{id}/resolve` accepts `true_positive` or `false_positive` and is idempotent.
+
+`GET /stats` uses `ingested_at` (arrival time) for rates and the last-minute window. Event timestamps are simulated and are not used for those counters.
+
+## Live stream
+
+After the alert row is committed, the backend publishes `{"type":"alert","v":1,"data":{...}}` on Redis channel `vigil:alerts`. A publish failure is logged and does not change the ingest response.
+
+Each backend process runs one Redis subscriber and fans messages out to its WebSocket clients on `/ws/alerts`. Each client has a queue of about 100 messages. A slow client drops its oldest messages and receives `{"type":"lagged"}`. The server sends `{"type":"ping"}` every 20 seconds.
+
+The stream is live-only. A reconnecting client calls `GET /alerts` and merges by id. Missed messages are recovered from that list, not from the socket.
+
+## Auth
+
+This project has no authentication and no login. Every route is open on the local network the process binds to.
+
 ## Storage
 
-Postgres tables: `transactions` (includes `risk_score`, `risk_level`, `anomaly_score`), `rule_results` (one row per rule per transaction) and `ground_truth` (labels loaded by the evaluation script).
+Postgres tables: `transactions` (includes `risk_score`, `risk_level`, `anomaly_score`, `ingested_at`), `rule_results` (one row per rule per transaction), `alerts` and `ground_truth` (labels loaded by the evaluation script).
