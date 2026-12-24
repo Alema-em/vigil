@@ -1,0 +1,53 @@
+import type { StatsResponse } from "../api/types";
+import { useTween } from "../hooks/useTween";
+import { formatPrecision } from "../lib/format";
+import { Sparkline } from "./Sparkline";
+import styles from "./StatsStrip.module.css";
+
+interface StatsStripProps {
+  stats: StatsResponse | null;
+}
+
+function Numeral({ value, digits = 0 }: { value: number; digits?: number }) {
+  const shown = useTween(value);
+  return <div className={styles.numeral}>{shown.toFixed(digits)}</div>;
+}
+
+export function StatsStrip({ stats }: StatsStripProps) {
+  const rate = stats?.transactions_per_second ?? 0;
+  const flagged = stats?.alerts_last_minute ?? 0;
+  const high = stats?.open_alerts.high ?? 0;
+  const medium = stats?.open_alerts.medium ?? 0;
+  const precision = stats?.precision ?? null;
+
+  return (
+    <section className={styles.strip}>
+      <div className={styles.col}>
+        <div className={styles.label}>Payments per second</div>
+        {stats ? <Numeral value={rate} digits={1} /> : <div className={styles.numeral}>—</div>}
+        <div className={styles.note}>
+          {stats ? <Sparkline series={stats.series} /> : "waiting for the first payments"}
+        </div>
+      </div>
+      <div className={styles.col}>
+        <div className={styles.label}>Flagged in the last minute</div>
+        {stats ? <Numeral value={flagged} /> : <div className={styles.numeral}>—</div>}
+        <div className={styles.note}>medium and high alerts since the last minute</div>
+      </div>
+      <div className={styles.col}>
+        <div className={styles.label}>Awaiting review</div>
+        {stats ? <Numeral value={high + medium} /> : <div className={styles.numeral}>—</div>}
+        <div className={styles.note}>
+          {high} high, {medium} medium
+        </div>
+      </div>
+      <div className={styles.col}>
+        <div className={styles.label}>Reviewed precision</div>
+        <div className={styles.numeral}>{formatPrecision(precision)}</div>
+        <div className={styles.note}>
+          {precision === null ? "resolve alerts to measure" : "true positives over resolved alerts"}
+        </div>
+      </div>
+    </section>
+  );
+}

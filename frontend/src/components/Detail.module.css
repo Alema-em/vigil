@@ -1,0 +1,131 @@
+.sheet {
+  border-left: 1px solid var(--hairline);
+  padding: 16px var(--margin) 24px 24px;
+  min-width: 0;
+}
+
+.kicker {
+  font-size: var(--size-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+.resolved {
+  margin-top: 8px;
+  font-family: var(--font-display);
+  font-style: italic;
+}
+
+.risk {
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--size-numeral);
+  font-optical-sizing: auto;
+  line-height: 1.1;
+  margin: 8px 0 16px;
+}
+
+.h {
+  font-size: var(--size-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+  margin: 16px 0 8px;
+}
+
+.reasons {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.reasons li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.mark {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  margin-top: 4px;
+}
+
+.fill {
+  background: var(--vermilion);
+}
+
+.hollow {
+  border: 1px solid var(--ink);
+}
+
+.legend {
+  color: var(--ink-secondary);
+  font-size: var(--size-label);
+}
+
+.dl {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.dl dt {
+  color: var(--ink-secondary);
+}
+
+.dl dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--size-label);
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: var(--size-label);
+  color: var(--ink-secondary);
+}
+
+.actions {
+  display: flex;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.primary,
+.secondary {
+  padding: 8px 12px;
+}
+
+.primary {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.secondary {
+  border: 1px solid var(--ink);
+}
+
+.primary:hover,
+.secondary:hover {
+  filter: none;
+  background: var(--tint);
+}
+
+.primary:hover {
+  background: var(--ink);
+  opacity: 0.92;
+}
+
+.state {
+  font-family: var(--font-display);
+}

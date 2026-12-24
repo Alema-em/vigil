@@ -1,0 +1,38 @@
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 24px var(--margin) 8px;
+}
+
+.col {
+  padding: 0 24px 16px 0;
+  border-right: 1px solid var(--hairline);
+  margin-right: 24px;
+}
+
+.col:last-child {
+  border-right: 0;
+  margin-right: 0;
+}
+
+.label {
+  font-size: var(--size-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+.numeral {
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: var(--size-numeral);
+  line-height: 1.1;
+  font-optical-sizing: auto;
+  font-variant-numeric: tabular-nums lining-nums;
+  margin: 8px 0;
+}
+
+.note {
+  color: var(--ink-secondary);
+  min-height: 24px;
+}

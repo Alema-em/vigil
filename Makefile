@@ -1,4 +1,4 @@
-.PHONY: up down test sim lint reset eval dataset train eval-combined demo watch
+.PHONY: up down test sim lint reset eval dataset train eval-combined demo watch frontend-dev frontend-test
 
 ifeq ($(OS),Windows_NT)
 VENV_PYTHON := backend/.venv/Scripts/python.exe
@@ -51,3 +51,9 @@ demo:
 
 watch:
 	cd backend && $(PY) -m scripts.watch_alerts --url ws://127.0.0.1:8000/ws/alerts
+
+frontend-dev:
+	cd frontend && npm run dev
+
+frontend-test:
+	cd frontend && npm run typecheck && npm run lint && npm test

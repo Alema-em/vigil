@@ -2,7 +2,7 @@
 
 A real-time fraud monitor for card payments. Every payment is checked as it arrives against three rules and a calibrated IsolationForest anomaly score. A traffic simulator with labeled fraud patterns lets the stack be measured, not just demonstrated.
 
-Status: work in progress. Ingest, rules, simulator, calibrated ML scoring and evaluation are done. The live alert stream and dashboard are next.
+Status: work in progress. Ingest, rules, simulator, calibrated ML scoring, alerts and the dashboard are done. Linked accounts and the load test are next.
 
 ## What it detects
 
@@ -36,12 +36,15 @@ flowchart LR
 Requires Docker.
 
 ```
-make up             # Postgres, Redis and the API
+make up             # Postgres, Redis, API and dashboard on :8080
 make dataset        # 200 accounts, 30 simulated days, labeled fraud
 make train          # fit forest on days 1–14; calibrate on 15–21
 make eval-combined  # rules / ML / combined / supervised on days 22–30
+make demo           # 100 accounts, 5 days, 15 tx/s, live alerts
 make down
 ```
+
+Open http://localhost:8080 for the ledger. `make frontend-dev` serves the same UI on port 5173 against the API on 8000.
 
 `make reset` clears the database and Redis between runs. `make sim` / `make eval` are smaller smoke runs.
 
@@ -52,6 +55,7 @@ cd backend
 pip install -e ".[dev]"
 pytest
 ruff check .
+make frontend-test
 ```
 
 ## Results
@@ -81,18 +85,19 @@ Full tables, ML operating points at 0.5/1/2% FPR, and per-pattern episode recall
 - [x] Rules engine: velocity, impossible travel, amount outlier
 - [x] Event-time simulator with labeled fraud patterns and an evaluation script
 - [x] Calibrated IsolationForest, noisy-or risk, and held-out evaluation
-- [ ] Live alert stream over WebSocket and an alerts API
-- [ ] Dashboard
+- [x] Live alert stream over WebSocket and an alerts API
+- [x] Dashboard
 - [ ] Linked-account graph and fraud ring detection
 - [ ] Load test, CI and published benchmarks
 
 ## Layout
 
 ```
-backend/app/         API, models, rules, ML scoring
+backend/app/         API, models, rules, ML scoring, alerts
 backend/simulator/   traffic and fraud pattern generator
-backend/scripts/     evaluation
+backend/scripts/     evaluation and alert watcher
 backend/tests/       pytest suite
+frontend/            live ledger dashboard
 docs/                architecture, evaluation, decisions
 models/              trained IsolationForest + calibration
 ```

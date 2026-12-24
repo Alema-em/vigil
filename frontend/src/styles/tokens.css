@@ -1,0 +1,42 @@
+:root,
+[data-theme="paper"] {
+  --bg: #f3efe7;
+  --raised: #f8f5ef;
+  --ink: #1b1a17;
+  --ink-secondary: #5d5a52;
+  --ink-faint: #6f6b62;
+  --hairline: rgba(27, 26, 23, 0.14);
+  --vermilion: #c2331a;
+  --ochre: #8a5c0c;
+  --watch: #356b4e;
+  --focus: #1b1a17;
+  --tint: rgba(27, 26, 23, 0.04);
+  --selection: rgba(27, 26, 23, 0.16);
+}
+
+[data-theme="night"] {
+  --bg: #131211;
+  --raised: #1a1918;
+  --ink: #ece7dc;
+  --ink-secondary: #a39d90;
+  --ink-faint: #8a847a;
+  --hairline: rgba(236, 231, 220, 0.14);
+  --vermilion: #ff6a4d;
+  --ochre: #d9a441;
+  --watch: #6fb08f;
+  --focus: #ece7dc;
+  --tint: rgba(236, 231, 220, 0.04);
+  --selection: rgba(236, 231, 220, 0.18);
+}
+
+:root {
+  --font-display: "Newsreader Variable", "Newsreader", serif;
+  --font-ui: "Instrument Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+  --size-label: 11px;
+  --size-body: 14px;
+  --size-word: 22px;
+  --size-numeral: 56px;
+  --margin: 40px;
+  --grid: 8px;
+}
