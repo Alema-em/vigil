@@ -14,3 +14,9 @@ dist/
 models/
 node_modules/
 postgres_data/
+
+# Local working files, not part of the project
+.cursor/
+prompts/
+PLAN.md
+CURSOR_START.md
