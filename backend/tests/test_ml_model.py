@@ -128,3 +128,14 @@ def test_feature_stats_round_trip(tmp_path: Path) -> None:
     model = load_anomaly_model(path)
     assert model.feature_means is not None
     assert len(model.feature_means) == 6
+
+
+def test_loaded_forest_scores_with_one_job(tmp_path: Path) -> None:
+    rng = np.random.default_rng(4)
+    data = rng.normal(size=(80, 6))
+    estimator = IsolationForest(random_state=4, n_jobs=-1).fit(data)
+    cal = np.sort(-estimator.decision_function(data))
+    path = save_anomaly_model(estimator, tmp_path / "jobs.joblib", calibration_scores=cal)
+    model = load_anomaly_model(path)
+    assert model._estimator is not None
+    assert model._estimator.n_jobs == 1

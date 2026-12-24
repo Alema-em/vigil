@@ -1,4 +1,4 @@
-.PHONY: up down test sim lint reset eval dataset train eval-combined demo watch frontend-dev frontend-test
+.PHONY: up down test sim lint reset eval dataset train eval-combined demo watch frontend-dev frontend-test loadtest
 
 ifeq ($(OS),Windows_NT)
 VENV_PYTHON := backend/.venv/Scripts/python.exe
@@ -9,7 +9,11 @@ PY := .venv/bin/python
 endif
 
 ifeq ($(wildcard $(VENV_PYTHON)),)
+ifeq ($(OS),Windows_NT)
+PY := py -3.12
+else
 PY := python
+endif
 endif
 
 up:
@@ -20,6 +24,7 @@ down:
 
 test:
 	cd backend && $(PY) -m pytest
+	cd backend && $(PY) -m pytest ../loadtest/test_run.py
 
 lint:
 	cd backend && $(PY) -m ruff check .
@@ -40,6 +45,7 @@ dataset: reset
 
 train:
 	docker compose exec -T backend python -m app.ml.train --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --fit-days 14 --seed 42
+	docker compose restart backend
 
 eval-combined:
 	docker compose exec -T backend python -m scripts.eval_combined --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --output /docs/evaluation.md --pr-curve /docs/pr_curve.png
@@ -57,3 +63,6 @@ frontend-dev:
 
 frontend-test:
 	cd frontend && npm run typecheck && npm run lint && npm test
+
+loadtest:
+	cd backend && $(PY) ../loadtest/run.py --url http://127.0.0.1:8000 --label latest

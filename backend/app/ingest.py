@@ -113,12 +113,10 @@ async def create_transaction(
     )
     session.add(row)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError:
         await session.rollback()
         raise HTTPException(status_code=409, detail="transaction already exists") from None
-    await session.refresh(row)
-    stored = Transaction.model_validate(row)
 
     results = await _run_rules(engine, payload)
     features = await _features(redis, payload)
@@ -160,9 +158,7 @@ async def create_transaction(
     await session.commit()
 
     if alert_row is not None:
-        await session.refresh(alert_row)
-        await session.refresh(row)
         item = item_from_rows(alert_row, row)
         await _publish_after_commit(redis, item.model_dump(mode="json"))
 
-    return stored
+    return payload

@@ -1,18 +1,18 @@
 # Vigil
 
-A real-time fraud monitor for card payments. Every payment is checked as it arrives against three rules and a calibrated IsolationForest anomaly score. A traffic simulator with labeled fraud patterns lets the stack be measured, not just demonstrated.
+Vigil scores card payments as they arrive. Three Redis-backed rules and a calibrated IsolationForest produce a 0–100 risk, medium and high scores become alerts, and a ledger dashboard follows the live stream.
 
-Status: work in progress. Ingest, rules, simulator, calibrated ML scoring, alerts and the dashboard are done. Linked accounts and the load test are next.
+![Paper theme dashboard](docs/dashboard.png)
 
 ## What it detects
 
 | Rule | Catches |
 | --- | --- |
-| Velocity | too many payments on one card in a short window |
+| Velocity | more than 5 payments on one card in 120 seconds |
 | Impossible travel | two payments too far apart for the time between them |
-| Amount outlier | a payment far above the account's normal spend |
+| Amount outlier | a payment more than 3 standard deviations above the account mean |
 
-The forest adds signal on quieter patterns the rules miss (local takeover, low-and-slow). Details are in [docs/architecture.md](docs/architecture.md).
+The forest scores six features built from the account and card history. Its raw score is percentile-ranked against held-out normal traffic so a typical payment stays near zero and only the tail reaches the medium alert line.
 
 ## Architecture
 
@@ -23,81 +23,77 @@ flowchart LR
     A --> R[Rule engine]
     A --> M[Calibrated IsolationForest]
     R <--> C[(Redis)]
-    R --> P
-    M --> P
+    A -->|alert JSON| C
+    C -->|vigil:alerts| W[WebSocket /ws/alerts]
+    D[Dashboard :8080] -->|/api| A
+    D -->|/ws/alerts| W
+    W --> D
 ```
 
-- FastAPI with async SQLAlchemy and Postgres for storage
-- Redis holds the sliding windows and running statistics the rules need
-- Risk uses noisy-or: `risk = round(100 * (1 - (1 - max_rule) * (1 - 0.6 * anomaly)))`
+Ingest writes the payment, rule results and any alert in one commit, then publishes the alert on Redis. Each API process runs one subscriber and fans messages out to its WebSocket clients. The dashboard loads `GET /alerts` on connect and merges by id, because the socket is live-only.
 
 ## Run it
 
 Requires Docker.
 
 ```
-make up             # Postgres, Redis, API and dashboard on :8080
-make dataset        # 200 accounts, 30 simulated days, labeled fraud
-make train          # fit forest on days 1–14; calibrate on 15–21
-make eval-combined  # rules / ML / combined / supervised on days 22–30
-make demo           # 100 accounts, 5 days, 15 tx/s, live alerts
-make down
+make up        # Postgres, Redis, API, dashboard on :8080
+make dataset   # 200 accounts, 30 simulated days
+make train     # fit the forest, write the model, restart the API
+make demo      # 100 accounts, 5 days, 15 tx/s
 ```
 
-Open http://localhost:8080 for the ledger. `make frontend-dev` serves the same UI on port 5173 against the API on 8000.
-
-`make reset` clears the database and Redis between runs. `make sim` / `make eval` are smaller smoke runs.
-
-Tests and lint run outside Docker:
-
-```
-cd backend
-pip install -e ".[dev]"
-pytest
-ruff check .
-make frontend-test
-```
+Open http://localhost:8080. `make frontend-dev` serves the same UI on port 5173. `make loadtest` runs the stepped ingest benchmark against port 8000.
 
 ## Results
 
-Held-out evaluation on the 30-day dataset (200 accounts, seed 7, ~2% fraud rate). Forest fit on days 1–14 normals, calibrated on days 15–21 normals, scored on days 22–30 (6233 transactions, 485 fraud, 70 episodes). Medium alert threshold: risk ≥ 40.
+Held-out window: days 22–30 of a 30-day, 200-account dataset (6233 transactions, 485 fraud, 70 episodes). Medium alert threshold: risk ≥ 40.
 
 | mode | precision | recall | F1 | FPR (normals) | episode recall |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | rules | 0.948 | 0.530 | 0.680 | 0.002 | 0.914 |
 | combined | 0.867 | 0.594 | 0.705 | 0.008 | 1.000 |
 
-Combined catches all 70 held-out episodes, including the six that rules missed (`account_takeover_local`, `low_and_slow`). Transaction precision stays above 0.85. With 70 episodes a perfect score still leaves real uncertainty, so read it as strong evidence and not as a guarantee. A supervised HistGradientBoosting baseline on the same features plus rule scores reaches precision 0.993 / episode recall 1.0 and is reported only as a labeled ceiling — see [docs/decisions.md](docs/decisions.md).
+Combined catches all 70 held-out episodes, including the six that rules missed. Full tables: [docs/evaluation.md](docs/evaluation.md).
 
-Full tables, ML operating points at 0.5/1/2% FPR, and per-pattern episode recall: [docs/evaluation.md](docs/evaluation.md).
+Ingest throughput on an Intel Core Ultra 5 125H, 15.6 GB RAM, Docker Desktop with WSL2. Mixed simulator traffic, 15 seconds per step.
 
-![ML-only precision–recall on the held-out window](docs/pr_curve.png)
+| setup | target tx/s | achieved tx/s | p95 ms | kept up |
+| --- | ---: | ---: | ---: | --- |
+| reload, 1 worker, before tuning | 50 | 17.51 | 15070 | no |
+| bench override, 1 worker | 50 | 40.25 | 3332 | no |
+| bench override, 4 workers | 50 | 49.85 | 150 | yes |
+| bench override, 4 workers | 100 | 35.84 | 14855 | no |
+
+Four workers keep up at 50 tx/s and fall behind at 100. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
+
+## Design decisions
+
+The forest is unsupervised because live labels arrive late. Calibration and the noisy-or blend are written up in [docs/decisions.md](docs/decisions.md). A supervised HistGradientBoosting model is reported only as a labeled ceiling.
 
 ## Limitations
 
-- All data is synthetic. The fraud patterns come from the same simulator that was used to design the rules and features, so these numbers show the system works on known patterns and say little about real card fraud.
-- Real transaction streams have noisier customers, delayed labels and fraud that adapts to the detectors.
-- Rule thresholds were set by hand and the forest was not tuned beyond one calibration window.
+- All data is synthetic. The fraud patterns come from the same simulator used to design the rules and features.
+- Rule thresholds were set by hand. The forest was calibrated on one validation window.
+- There is no authentication. Every route is open on the host the process binds to.
+- The stack is single-node: one Postgres, one Redis, one API service.
 
 ## Roadmap
 
 - [x] Ingest API and storage
 - [x] Rules engine: velocity, impossible travel, amount outlier
-- [x] Event-time simulator with labeled fraud patterns and an evaluation script
-- [x] Calibrated IsolationForest, noisy-or risk, and held-out evaluation
-- [x] Live alert stream over WebSocket and an alerts API
-- [x] Dashboard
-- [ ] Linked-account graph and fraud ring detection
-- [ ] Load test, CI and published benchmarks
+- [x] Event-time simulator with labeled fraud patterns
+- [x] Calibrated IsolationForest, noisy-or risk, held-out evaluation
+- [x] Live alert stream, alerts API and dashboard
+- [x] Load test, CI and published benchmarks
+- [ ] Linked-account graph and fraud ring detection (planned, not built)
 
 ## Layout
 
 ```
-backend/app/         API, models, rules, ML scoring, alerts
+backend/app/         API, rules, ML scoring, alerts
 backend/simulator/   traffic and fraud pattern generator
-backend/scripts/     evaluation and alert watcher
-backend/tests/       pytest suite
 frontend/            live ledger dashboard
+loadtest/            stepped ingest benchmark
 docs/                architecture, evaluation, decisions
-models/              trained IsolationForest + calibration
 ```

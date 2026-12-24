@@ -31,6 +31,9 @@ class AnomalyModel:
         path: Path | None = None,
     ) -> None:
         self._estimator = estimator
+        # n_jobs=-1 is useful at fit time and expensive for one-row live scores.
+        if self._estimator is not None and hasattr(self._estimator, "n_jobs"):
+            self._estimator.n_jobs = 1
         self._calibration = (
             np.asarray(calibration_scores, dtype=float)
             if calibration_scores is not None and len(calibration_scores) > 0

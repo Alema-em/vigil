@@ -1,0 +1,49 @@
+{
+  "label": "bench-4w",
+  "url": "http://127.0.0.1:8000",
+  "started_at": "20261224T194700Z",
+  "duration_s": 15.0,
+  "accounts": 400,
+  "days": 40,
+  "seed": 99,
+  "fraud_rate": 0.05,
+  "payloads": 59306,
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "cpu_count": 18,
+    "python": "3.12.10",
+    "cpu": "Intel(R) Core(TM) Ultra 5 125H",
+    "ram_gb": 15.6
+  },
+  "steps": [
+    {
+      "target_tx_s": 50.0,
+      "planned": 750,
+      "completed": 750,
+      "errors": 0,
+      "error_rate": 0.0,
+      "duration_s": 15.044,
+      "achieved_tx_s": 49.85,
+      "p50_ms": 81.23,
+      "p95_ms": 150.26,
+      "p99_ms": 197.07,
+      "mean_ms": 88.38,
+      "kept_up": true
+    },
+    {
+      "target_tx_s": 100.0,
+      "planned": 1500,
+      "completed": 1500,
+      "errors": 0,
+      "error_rate": 0.0,
+      "duration_s": 41.854,
+      "achieved_tx_s": 35.84,
+      "p50_ms": 3624.21,
+      "p95_ms": 14855.03,
+      "p99_ms": 23210.5,
+      "mean_ms": 5070.06,
+      "kept_up": false
+    }
+  ]
+}

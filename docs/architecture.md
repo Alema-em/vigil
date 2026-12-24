@@ -38,7 +38,7 @@ Design points:
 - **Judge, then update.** The amount rule compares a payment with a baseline that excludes it. Otherwise a large outlier would raise its own baseline and hide itself.
 - **Atomic state updates.** The velocity window runs in one MULTI/EXEC. The running mean and variance (Welford) and the last-location swap run as Lua scripts, so two concurrent payments on one card cannot corrupt each other's state.
 - **Out-of-order payments.** An older payment is checked without overwriting a newer stored location.
-- **Redis down does not lose payments.** The transaction is committed first. If the rules fail, the transaction is kept with no rule results and the error is logged.
+- **Redis down does not lose payments.** Rules and scoring run, then one commit writes the transaction, rule results and any alert. If the rules fail, the transaction is kept with no rule results and the error is logged. A crash before that commit rolls the payment back.
 - **Std floor.** The standard deviation is floored at 10 percent of the mean so an account with near-identical payments does not trigger on a one-cent difference.
 
 ## Risk score

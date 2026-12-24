@@ -240,9 +240,22 @@ def context_from_history(
     return ctx
 
 
+_FEATURE_SCRIPTS: dict[int, Any] = {}
+
+
+def _feature_script(redis: Redis) -> Any:
+    """Register the Lua script once per Redis client."""
+    key = id(redis)
+    script = _FEATURE_SCRIPTS.get(key)
+    if script is None:
+        script = redis.register_script(_FEATURE_UPDATE_SCRIPT)
+        _FEATURE_SCRIPTS[key] = script
+    return script
+
+
 async def features_from_redis(redis: Redis, tx: Transaction) -> FeatureVector:
     """Live path: read-and-update Redis state atomically, score from the prior snapshot."""
-    script = redis.register_script(_FEATURE_UPDATE_SCRIPT)
+    script = _feature_script(redis)
     reply = await script(
         keys=[
             f"vigil:feat:amt:{tx.account_id}",

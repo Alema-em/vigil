@@ -24,7 +24,11 @@ from app.ws import run_subscriber
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    init_engine(settings.database_url)
+    init_engine(
+        settings.database_url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+    )
     await create_tables()
     redis_client = create_redis_client(settings)
     app.state.redis = redis_client

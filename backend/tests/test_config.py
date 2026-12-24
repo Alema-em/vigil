@@ -46,6 +46,14 @@ def test_rule_thresholds_are_overridable_by_environment(monkeypatch: pytest.Monk
     assert settings.amount_sigma == 4
 
 
+def test_db_pool_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DB_POOL_SIZE", raising=False)
+    monkeypatch.delenv("DB_MAX_OVERFLOW", raising=False)
+    settings = Settings()
+    assert settings.db_pool_size == 20
+    assert settings.db_max_overflow == 20
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

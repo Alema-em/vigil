@@ -152,7 +152,7 @@ class AlertRow(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
-def init_engine(url: str) -> None:
+def init_engine(url: str, *, pool_size: int = 20, max_overflow: int = 20) -> None:
     """Create the global async engine. SQLite uses one shared connection for tests."""
     global engine, session_factory
     kwargs: dict[str, Any] = {}
@@ -161,6 +161,8 @@ def init_engine(url: str) -> None:
         kwargs["connect_args"] = {"check_same_thread": False}
     else:
         kwargs["pool_pre_ping"] = True
+        kwargs["pool_size"] = pool_size
+        kwargs["max_overflow"] = max_overflow
     engine = create_async_engine(url, **kwargs)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 

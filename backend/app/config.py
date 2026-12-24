@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     risk_ml_signal_scale: float = Field(default=0.6, ge=0, le=1)
     anomaly_model_path: str = "models/isolation_forest.joblib"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"
+    db_pool_size: int = Field(default=20, ge=1)
+    db_max_overflow: int = Field(default=20, ge=0)
 
     def cors_origin_list(self) -> list[str]:
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]

@@ -24,6 +24,8 @@ async def redis() -> AsyncIterator[Redis]:
 @pytest.fixture
 async def client(monkeypatch: pytest.MonkeyPatch, redis: Redis) -> AsyncIterator[AsyncClient]:
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    # Keep API tests independent of a trained artifact on disk.
+    monkeypatch.setenv("ANOMALY_MODEL_PATH", "models/missing-test-model.joblib")
     monkeypatch.setattr("app.main.create_redis_client", lambda _settings: redis)
     async with app.router.lifespan_context(app):
         transport = ASGITransport(app=app)
