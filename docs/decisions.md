@@ -34,4 +34,82 @@ The first run used the development compose file: uvicorn `--reload`, one worker.
 
 Raising the pool did not help on this machine; the 15.27 tx/s run looks like noise on a loaded laptop, and the later script-cache run recovered. One worker still tops out near 40 tx/s because each IsolationForest score takes about 16 ms on the event loop. Four workers keep up at 50 tx/s and fall behind at 100. Throughput on this hardware is modest.
 
-`loadtest/results/latest.json` is the four-worker bench run.
+After the timing run below, the scorer and the Redis overlap were measured on the same bench override.
+
+| setup | change | target tx/s | achieved tx/s | p95 ms | kept up |
+| --- | --- | ---: | ---: | ---: | --- |
+| bench, 1 worker | FastIsolationScorer | 50 | 49.88 | 125 | yes |
+| bench, 1 worker | FastIsolationScorer | 100 | 62.26 | 3446 | no |
+| bench, 1 worker | rules and features overlapped | 50 | 49.69 | 1001 | yes |
+| bench, 1 worker | rules and features overlapped | 100 | 66.56 | 7965 | no |
+
+A later 1-worker sweep kept up at 100 (91.93 tx/s). The three-run medians below are the numbers to use; single sweeps on this laptop move around.
+
+Two other changes were tried and reverted. Inserting the three rule-result rows with one Core `INSERT` raised the unqueued commit p50 from 3.24 ms to 5.08 ms, because the insert became an extra round trip before commit. Turning off `pool_pre_ping` did not lower stage times.
+
+Final bench runs, median of three. The load test stops at the first step that does not keep up, so 400 and 800 tx/s were not reached.
+
+| setup | target tx/s | achieved tx/s | p95 ms | kept up |
+| --- | ---: | ---: | ---: | --- |
+| bench, 1 worker | 50 | 49.84 | 70.03 | yes |
+| bench, 1 worker | 100 | 99.79 | 116.02 | yes |
+| bench, 1 worker | 200 | 41.76 | 11689.91 | no |
+| bench, 4 workers | 50 | 49.88 | 68.06 | yes |
+| bench, 4 workers | 100 | 99.67 | 86.67 | yes |
+| bench, 4 workers | 200 | 107.73 | 10070.13 | no |
+
+Headline row: bench override, 4 workers, target 100 tx/s, median of three runs, achieved 99.67 tx/s, p95 86.67 ms, kept up. One worker also kept up at 100 tx/s on all three runs (median 99.79 tx/s, p95 116.02 ms). At 200 tx/s both setups fall behind. The load generator is not the limit: at 200 tx/s with 4 workers, p95 is about 10 s, so requests are waiting on the API. What remains is DB commit (about 3.1 ms unqueued), Docker Desktop on WSL2, and this laptop CPU.
+
+`loadtest/results/latest.json` is the third four-worker run (achieved 99.67 tx/s at target 100).
+
+## Per-stage ingest timing (before the fast scorer)
+
+`VIGIL_TIMING=1` records `time.perf_counter` around validate, DB flush, rules, features, ML score, DB commit, and publish. Bench override, one worker, same hardware as above.
+
+The 50 tx/s load test from the Windows host did not keep up (achieved 30.54 tx/s, p50 2939 ms, p95 4774 ms, 0 errors). Timing itself adds overhead, and Docker Desktop's published port adds delay on the host. Under that queue the p50 milliseconds were:
+
+| stage | p50 ms |
+| --- | ---: |
+| validate | 1182.81 |
+| db_flush | 466.23 |
+| rules | 280.63 |
+| features | 105.80 |
+| ml_score | 17.85 |
+| db_commit | 259.08 |
+| publish | 85.08 |
+
+Those numbers mix waiting with work. Forty sequential POSTs from inside the backend container, with no queue, give the stage cost:
+
+| stage | p50 ms |
+| --- | ---: |
+| validate | 1.69 |
+| db_flush | 1.88 |
+| rules | 0.69 |
+| features | 0.35 |
+| ml_score | 10.34 |
+| db_commit | 4.10 |
+| publish | 0.48 |
+
+ML score is the largest stage on the unqueued path (10.34 ms). The next costs are DB commit (4.10 ms) and DB flush (1.88 ms). The earlier 16 ms figure was a host-side sklearn call; inside the container the same sklearn path is about 10 ms.
+
+## Fast IsolationForest scorer
+
+`FastIsolationScorer` flattens the 200 trees at model load and walks them in lockstep with numpy. It follows sklearn 1.9 and 1.10 `IsolationForest.decision_function`: float32 input, left child when `x[feature] <= threshold`, path length `depth + _average_path_length(n_node_samples) - 1`, then `score_samples = -2 ** (-mean_depth / c(max_samples))`, then subtract `offset_`. The fast path is used for sklearn 1.9 and 1.10. Any other version, or an estimator that is not a fitted IsolationForest, logs one warning and falls back to sklearn.
+
+On the trained artifact inside the container, sklearn `decision_function` took 8.88 ms per call and the fast scorer took 0.11 ms. Parity on 10,000 random and edge-case rows, and on the real artifact, is within 1e-9. Combined evaluation after the scorer change stayed at precision 0.867 and episode recall 1.000.
+
+## Per-stage ingest timing (after the scorer and Redis overlap)
+
+Two hundred sequential POSTs from inside the backend container, one worker, timing on:
+
+| stage | p50 ms |
+| --- | ---: |
+| validate | 1.55 |
+| db_flush | 1.55 |
+| rules | 0.71 |
+| features | 0.52 |
+| ml_score | 0.29 |
+| db_commit | 3.06 |
+| publish | 0.39 |
+
+Rules and features now run together; their p50 values overlap, so they do not add. ML score fell from 10.34 ms to 0.29 ms. DB commit is the largest remaining stage.

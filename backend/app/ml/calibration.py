@@ -40,7 +40,7 @@ def percentile_rank(raw: float, reference: Sequence[float] | np.ndarray) -> floa
     """Empirical CDF of `raw` against sorted (or unsorted) reference scores."""
     if len(reference) == 0:
         return 0.0
-    ref = np.asarray(reference, dtype=float)
+    ref = reference if isinstance(reference, np.ndarray) else np.asarray(reference, dtype=float)
     # Fraction of reference scores strictly below raw, plus half the ties.
     below = float(np.searchsorted(ref, raw, side="left"))
     above = float(np.searchsorted(ref, raw, side="right"))

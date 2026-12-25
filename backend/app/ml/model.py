@@ -11,6 +11,7 @@ import joblib
 import numpy as np
 
 from app.ml.calibration import calibrate_raw_score, raw_from_decision
+from app.ml.fast_scorer import FastIsolationScorer, try_build_fast_scorer
 from app.ml.features import FEATURE_NAMES, FeatureVector
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,9 @@ class AnomalyModel:
             self._feature_means = None
             self._feature_stds = None
         self._path = path
+        self._fast: FastIsolationScorer | None = None
+        if self._estimator is not None:
+            self._fast = try_build_fast_scorer(self._estimator)
 
     @property
     def is_ready(self) -> bool:
@@ -79,7 +83,10 @@ class AnomalyModel:
             return 0.0
         if len(features.values) != len(FEATURE_NAMES):
             raise ValueError(f"expected {len(FEATURE_NAMES)} features, got {len(features.values)}")
-        decision = float(self._estimator.decision_function([features.as_list()])[0])
+        if self._fast is not None:
+            decision = self._fast.decision_function(features.values)
+        else:
+            decision = float(self._estimator.decision_function([features.as_list()])[0])
         return raw_from_decision(decision)
 
     def anomaly_score(self, features: FeatureVector) -> float:

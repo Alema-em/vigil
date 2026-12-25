@@ -9,3 +9,4 @@ services:
       REDIS_URL: redis://redis:6379/0
       ANOMALY_MODEL_PATH: models/isolation_forest.joblib
       UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
+      VIGIL_TIMING: ${VIGIL_TIMING:-0}

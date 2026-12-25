@@ -1,6 +1,8 @@
 """POST /transactions: validate, store, run rules, score, store results."""
 
+import asyncio
 import logging
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,6 +19,9 @@ from app.ml.reasons import alert_reasons
 from app.models import Transaction
 from app.rules import RuleEngine, RuleResult
 from app.scoring import RiskAssessment, combine_risk
+from app.timing import StageClock
+from app.timing import enabled as timing_enabled
+from app.timing import record as record_timing
 from app.ws import publish_alert
 
 logger = logging.getLogger(__name__)
@@ -52,6 +57,20 @@ async def _run_rules(engine: RuleEngine, payload: Transaction) -> list[RuleResul
     except Exception:
         logger.exception("rule engine failed for transaction %s", payload.id)
         return []
+
+
+async def _timed_rules(engine: RuleEngine, payload: Transaction) -> list[RuleResult]:
+    started = time.perf_counter()
+    results = await _run_rules(engine, payload)
+    record_timing("rules", (time.perf_counter() - started) * 1000.0)
+    return results
+
+
+async def _timed_features(redis: Redis, payload: Transaction) -> FeatureVector:
+    started = time.perf_counter()
+    features = await _features(redis, payload)
+    record_timing("features", (time.perf_counter() - started) * 1000.0)
+    return features
 
 
 async def _features(redis: Redis, payload: Transaction) -> FeatureVector:
@@ -92,12 +111,18 @@ async def _publish_after_commit(redis: Redis, item: dict[str, object]) -> None:
 @router.post("/transactions", status_code=201)
 async def create_transaction(
     payload: Transaction,
+    request: Request,
     session: SessionDep,
     engine: EngineDep,
     model: ModelDep,
     redis: RedisDep,
     settings: SettingsDep,
 ) -> Transaction:
+    clock = StageClock() if timing_enabled() else None
+    if clock is not None:
+        started = request.scope.get("vigil_timing_start")
+        if isinstance(started, float):
+            record_timing("validate", (time.perf_counter() - started) * 1000.0)
     row = TransactionRow(
         id=payload.id,
         card_id=payload.card_id,
@@ -117,10 +142,24 @@ async def create_transaction(
     except IntegrityError:
         await session.rollback()
         raise HTTPException(status_code=409, detail="transaction already exists") from None
+    if clock is not None:
+        clock.split("db_flush")
 
-    results = await _run_rules(engine, payload)
-    features = await _features(redis, payload)
+    # Rules and features touch different Redis keys, so they can run together.
+    if clock is None:
+        results, features = await asyncio.gather(
+            _run_rules(engine, payload),
+            _features(redis, payload),
+        )
+    else:
+        results, features = await asyncio.gather(
+            _timed_rules(engine, payload),
+            _timed_features(redis, payload),
+        )
+        clock.mark()
     assessment = _assess(results, features, model, settings)
+    if clock is not None:
+        clock.split("ml_score")
 
     row.risk_score = assessment.risk
     row.risk_level = assessment.level
@@ -156,9 +195,13 @@ async def create_transaction(
         session.add(alert_row)
 
     await session.commit()
+    if clock is not None:
+        clock.split("db_commit")
 
     if alert_row is not None:
         item = item_from_rows(alert_row, row)
         await _publish_after_commit(redis, item.model_dump(mode="json"))
+    if clock is not None:
+        clock.split("publish")
 
     return payload

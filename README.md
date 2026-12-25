@@ -56,16 +56,19 @@ Held-out window: days 22–30 of a 30-day, 200-account dataset (6233 transaction
 
 Combined catches all 70 held-out episodes, including the six that rules missed. Full tables: [docs/evaluation.md](docs/evaluation.md).
 
-Ingest throughput on an Intel Core Ultra 5 125H, 15.6 GB RAM, Docker Desktop with WSL2. Mixed simulator traffic, 15 seconds per step.
+Ingest throughput on an Intel Core Ultra 5 125H, 15.6 GB RAM, Docker Desktop with WSL2. Mixed simulator traffic, 15 seconds per step. After rows are the median of three runs.
 
 | setup | target tx/s | achieved tx/s | p95 ms | kept up |
 | --- | ---: | ---: | ---: | --- |
 | reload, 1 worker, before tuning | 50 | 17.51 | 15070 | no |
-| bench override, 1 worker | 50 | 40.25 | 3332 | no |
-| bench override, 4 workers | 50 | 49.85 | 150 | yes |
-| bench override, 4 workers | 100 | 35.84 | 14855 | no |
+| bench override, 1 worker, before scorer | 50 | 40.25 | 3332 | no |
+| bench override, 4 workers, before scorer | 50 | 49.85 | 150 | yes |
+| bench override, 4 workers, before scorer | 100 | 35.84 | 14855 | no |
+| bench override, 1 worker | 100 | 99.79 | 116.02 | yes |
+| bench override, 4 workers | 100 | 99.67 | 86.67 | yes |
+| bench override, 4 workers | 200 | 107.73 | 10070.13 | no |
 
-Four workers keep up at 50 tx/s and fall behind at 100. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
+One worker and four workers both keep up at 100 tx/s. Both fall behind at 200. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
 
 ## Design decisions
 
