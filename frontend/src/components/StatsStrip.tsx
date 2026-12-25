@@ -1,6 +1,6 @@
 import type { StatsResponse } from "../api/types";
 import { useTween } from "../hooks/useTween";
-import { formatPrecision } from "../lib/format";
+import { formatPrecision, formatPrecisionNote, reviewedCount } from "../lib/format";
 import { Sparkline } from "./Sparkline";
 import styles from "./StatsStrip.module.css";
 
@@ -19,6 +19,10 @@ export function StatsStrip({ stats }: StatsStripProps) {
   const high = stats?.open_alerts.high ?? 0;
   const medium = stats?.open_alerts.medium ?? 0;
   const precision = stats?.precision ?? null;
+  const truePositives = stats?.resolved.true_positive ?? 0;
+  const falsePositives = stats?.resolved.false_positive ?? 0;
+  const reviewed = reviewedCount(truePositives, falsePositives);
+  const precisionReady = stats !== null && reviewed >= 5 && precision !== null;
 
   return (
     <section className={styles.strip}>
@@ -43,9 +47,11 @@ export function StatsStrip({ stats }: StatsStripProps) {
       </div>
       <div className={styles.col}>
         <div className={styles.label}>Reviewed precision</div>
-        <div className={styles.numeral}>{formatPrecision(precision)}</div>
+        <div className={styles.numeral}>{precisionReady ? formatPrecision(precision) : "—"}</div>
         <div className={styles.note}>
-          {precision === null ? "resolve alerts to measure" : "true positives over resolved alerts"}
+          {stats === null
+            ? "resolve alerts to measure"
+            : formatPrecisionNote(truePositives, falsePositives)}
         </div>
       </div>
     </section>

@@ -16,8 +16,14 @@ export default function App() {
   const { stats } = useStats();
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [manualId, setManualId] = useState<number | "cleared" | null>(null);
+  const [autoId, setAutoId] = useState<number | null>(null);
   const [detail, setDetail] = useState<AlertDetail | null>(null);
+  const newestOpenId = stream.alerts.find((item) => item.status === "open")?.id ?? null;
+  if (autoId === null && newestOpenId !== null) {
+    setAutoId(newestOpenId);
+  }
+  const selectedId = manualId === "cleared" ? null : (manualId ?? autoId ?? newestOpenId);
   const shownDetail = selectedId === null ? null : detail;
   const detailLoading = selectedId !== null && detail?.alert.id !== selectedId;
 
@@ -57,7 +63,7 @@ export default function App() {
       if (visible.length === 0) return;
       const index = visible.findIndex((item) => item.id === selectedId);
       const next = index < 0 ? 0 : Math.min(visible.length - 1, Math.max(0, index + delta));
-      setSelectedId(visible[next].id);
+      setManualId(visible[next].id);
     },
     [selectedId, visible],
   );
@@ -82,7 +88,9 @@ export default function App() {
       if (event.key === "k") move(-1);
       if (event.key === "f") void resolve("true_positive");
       if (event.key === "l") void resolve("false_positive");
-      if (event.key === "Escape") setSelectedId(null);
+      if (event.key === "Escape") {
+        setManualId("cleared");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -112,13 +120,14 @@ export default function App() {
           statusFilter={statusFilter}
           onLevel={setLevelFilter}
           onStatus={setStatusFilter}
-          onSelect={setSelectedId}
+          onSelect={setManualId}
           onReleasePending={stream.releasePending}
           onScrollHold={stream.setHoldNew}
         />
         <Detail
           detail={shownDetail}
           loading={detailLoading}
+          emptyFeed={visible.length === 0}
           onConfirm={() => void resolve("true_positive")}
           onLegitimate={() => void resolve("false_positive")}
         />

@@ -1,5 +1,6 @@
 import type { AlertItem } from "../api/types";
-import { formatClock, riskLabel } from "../lib/format";
+import { useNow } from "../hooks/useNow";
+import { formatArrival, riskLabel } from "../lib/format";
 import styles from "./Feed.module.css";
 
 export type LevelFilter = "all" | "high" | "medium";
@@ -31,11 +32,13 @@ export function FeedRow({
   item,
   selected,
   fresh,
+  nowMs,
   onSelect,
 }: {
   item: AlertItem;
   selected: boolean;
   fresh: boolean;
+  nowMs: number;
   onSelect: (id: number) => void;
 }) {
   const high = item.level === "high";
@@ -45,7 +48,7 @@ export function FeedRow({
       className={`${styles.row} ${selected ? styles.selected : ""} ${fresh ? styles.fresh : ""}`}
       onClick={() => onSelect(item.id)}
     >
-      <span className={styles.time}>{formatClock(item.timestamp)}</span>
+      <span className={styles.time}>{formatArrival(item.created_at, nowMs)}</span>
       <span className={styles.level}>
         <span className={`${styles.mark} ${high ? styles.markHigh : styles.markMed}`} />
         {riskLabel(item.level)}
@@ -84,6 +87,7 @@ export function Feed({
   onScrollHold,
 }: FeedProps) {
   const visible = alerts.filter((item) => matches(item, levelFilter, statusFilter));
+  const nowMs = useNow();
 
   return (
     <section className={styles.feed}>
@@ -143,6 +147,7 @@ export function Feed({
               item={item}
               selected={item.id === selectedId}
               fresh={false}
+              nowMs={nowMs}
               onSelect={onSelect}
             />
           ))

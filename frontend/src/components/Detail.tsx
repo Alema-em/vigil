@@ -1,16 +1,17 @@
 import type { AlertDetail, HistoryItem } from "../api/types";
-import { formatAlertNo, formatClock } from "../lib/format";
+import { formatAlertNo, formatClock, formatPaymentTime } from "../lib/format";
 import { isModelReason } from "../lib/reasons";
 import styles from "./Detail.module.css";
 
 interface DetailProps {
   detail: AlertDetail | null;
   loading: boolean;
+  emptyFeed: boolean;
   onConfirm: () => void;
   onLegitimate: () => void;
 }
 
-export function Detail({ detail, loading, onConfirm, onLegitimate }: DetailProps) {
+export function Detail({ detail, loading, emptyFeed, onConfirm, onLegitimate }: DetailProps) {
   if (loading) {
     return (
       <aside className={styles.sheet}>
@@ -21,7 +22,7 @@ export function Detail({ detail, loading, onConfirm, onLegitimate }: DetailProps
   if (!detail) {
     return (
       <aside className={styles.sheet}>
-        <p className={styles.state}>Select a line in the ledger.</p>
+        {emptyFeed ? <p className={styles.state}>Select a line in the ledger.</p> : null}
       </aside>
     );
   }
@@ -74,8 +75,8 @@ export function Detail({ detail, loading, onConfirm, onLegitimate }: DetailProps
           <dd>
             {transaction.lat.toFixed(4)}, {transaction.lon.toFixed(4)}
           </dd>
-          <dt>Event time</dt>
-          <dd>{formatClock(transaction.timestamp)}</dd>
+          <dt>Payment time (simulated)</dt>
+          <dd>{formatPaymentTime(transaction.timestamp)}</dd>
         </dl>
       </section>
       <section>

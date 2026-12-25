@@ -17,6 +17,40 @@ export function formatClock(iso: string): string {
   return `${hours}:${minutes}:${seconds}`;
 }
 
+export function formatArrival(iso: string, nowMs: number = Date.now()): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) {
+    return "—";
+  }
+  const delta = Math.max(0, Math.round((nowMs - then) / 1000));
+  if (delta < 60) {
+    return "just now";
+  }
+  if (delta < 3600) {
+    return `${Math.floor(delta / 60)} min ago`;
+  }
+  return formatClock(iso);
+}
+
+function utcDay(date: Date): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function formatPaymentTime(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+  const clock = formatClock(iso);
+  if (utcDay(date) === utcDay(now)) {
+    return clock;
+  }
+  return `${utcDay(date)} ${clock}`;
+}
+
 export function formatRelative(iso: string, nowMs: number = Date.now()): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) {
@@ -45,4 +79,22 @@ export function formatPrecision(value: number | null): string {
     return "—";
   }
   return value.toFixed(2);
+}
+
+export function reviewedCount(truePositives: number, falsePositives: number): number {
+  return truePositives + falsePositives;
+}
+
+export function formatPrecisionNote(truePositives: number, falsePositives: number): string {
+  const reviewed = reviewedCount(truePositives, falsePositives);
+  if (reviewed < 5) {
+    return "fewer than 5 alerts reviewed";
+  }
+  if (falsePositives === 0) {
+    return `${reviewed} reviewed, all confirmed fraud`;
+  }
+  if (truePositives === 0) {
+    return `${reviewed} reviewed, none confirmed fraud`;
+  }
+  return `${reviewed} reviewed, ${truePositives} confirmed fraud`;
 }

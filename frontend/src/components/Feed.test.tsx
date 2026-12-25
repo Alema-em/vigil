@@ -22,9 +22,18 @@ const sample: AlertItem = {
 
 describe("Feed", () => {
   it("renders a row with level word and reason", () => {
-    render(<FeedRow item={sample} selected={false} fresh={false} onSelect={() => undefined} />);
+    render(
+      <FeedRow
+        item={sample}
+        selected={false}
+        fresh={false}
+        nowMs={Date.parse("2026-01-01T00:00:20Z")}
+        onSelect={() => undefined}
+      />,
+    );
     expect(screen.getByText("HIGH")).toBeInTheDocument();
     expect(screen.getByText("acc_2")).toBeInTheDocument();
+    expect(screen.getByText("just now")).toBeInTheDocument();
     expect(screen.getByText("amount is unusually high for this account")).toBeInTheDocument();
   });
 
