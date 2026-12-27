@@ -1,4 +1,4 @@
-.PHONY: up down test sim lint reset eval dataset train eval-combined demo watch frontend-dev frontend-test loadtest
+.PHONY: up down test sim lint reset eval dataset train eval-combined demo demo-data watch frontend-dev frontend-test loadtest
 
 ifeq ($(OS),Windows_NT)
 VENV_PYTHON := backend/.venv/Scripts/python.exe
@@ -54,6 +54,12 @@ demo:
 	cd backend && $(PY) -c "from pathlib import Path; import sys; p=Path('../models/isolation_forest.joblib'); sys.exit(0 if p.is_file() else (sys.stderr.write('no trained model in models/; run make dataset && make train\n') or 1))"
 	$(MAKE) reset
 	docker compose exec -T backend python -m simulator.generate --accounts 100 --days 5 --rate 15 --seed 42 --fraud-rate 0.05 --labels /data/labels.jsonl --url http://127.0.0.1:8000
+
+demo-data:
+	cd backend && $(PY) -c "from pathlib import Path; import sys; p=Path('../models/isolation_forest.joblib'); sys.exit(0 if p.is_file() else (sys.stderr.write('no trained model in models/; run make dataset && make train\n') or 1))"
+	$(MAKE) reset
+	docker compose exec -T backend python -m simulator.generate --accounts 180 --days 8 --rate 20 --seed 42 --fraud-rate 0.05 --start 2026-01-01T00:00:00+00:00 --labels /data/labels.jsonl --url http://127.0.0.1:8000
+	cd backend && $(PY) -m scripts.export_demo --seed 42 --rate 20 --output ../frontend/public/demo/replay.json
 
 watch:
 	cd backend && $(PY) -m scripts.watch_alerts --url ws://127.0.0.1:8000/ws/alerts

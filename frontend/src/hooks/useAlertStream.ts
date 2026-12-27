@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { alertsSocketUrl, fetchAlerts } from "../api/client";
 import type { AlertItem, SocketMessage, StreamStatus } from "../api/types";
+import { loadReplayPlayer } from "../demo/replay";
 import { backoffMs } from "../lib/backoff";
 import { mergeAlerts } from "../lib/merge";
+
+const DEMO = import.meta.env.VITE_DEMO === "1";
 
 function isAlertMessage(value: unknown): value is SocketMessage {
   if (typeof value !== "object" || value === null || !("type" in value)) {
@@ -67,6 +70,34 @@ export function useAlertStream(): {
 
   useEffect(() => {
     stopped.current = false;
+
+    if (DEMO) {
+      let unsubscribe: (() => void) | undefined;
+      let unsubscribeReset: (() => void) | undefined;
+      void loadReplayPlayer()
+        .then((replay) => {
+          if (stopped.current) {
+            return;
+          }
+          setStatus("watching");
+          unsubscribe = replay.subscribe((item) => ingest([item]));
+          unsubscribeReset = replay.onReset(() => {
+            setAlerts([]);
+            setPending([]);
+          });
+          void loadSnapshot().catch(() => undefined);
+        })
+        .catch(() => {
+          if (!stopped.current) {
+            setStatus("offline");
+          }
+        });
+      return () => {
+        stopped.current = true;
+        unsubscribe?.();
+        unsubscribeReset?.();
+      };
+    }
 
     const connect = () => {
       if (stopped.current) {

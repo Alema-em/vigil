@@ -80,6 +80,10 @@ Each backend process runs one Redis subscriber and fans messages out to its WebS
 
 The stream is live-only. A reconnecting client calls `GET /alerts` and merges by id. Missed messages are recovered from that list, not from the socket.
 
+## Demo build
+
+`VITE_DEMO=1` builds the same dashboard as a static site. The API client and the alert stream read `frontend/public/demo/replay.json` in the browser: alerts emit on the recorded offsets, list, detail and stats come from memory, and Confirm fraud or Mark legitimate update that memory only. Components still call the same client functions. `make demo-data` writes the replay file from a seeded simulator run scored by the live stack. Vite `base` comes from `VITE_BASE` (`/vigil/` on GitHub Pages).
+
 ## Auth
 
 This project has no authentication and no login. Every route is open on the local network the process binds to.

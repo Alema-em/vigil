@@ -1,5 +1,7 @@
 # Vigil
 
+Live demo: [https://alema-em.github.io/vigil/](https://alema-em.github.io/vigil/). It is a recorded replay of the simulator.
+
 Vigil scores card payments as they arrive. Three Redis-backed rules and a calibrated IsolationForest produce a 0–100 risk, medium and high scores become alerts, and a ledger dashboard follows the live stream.
 
 ![Paper theme dashboard](docs/dashboard.png)

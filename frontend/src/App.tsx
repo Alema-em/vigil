@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchAlert, resolveAlert } from "./api/client";
 import type { AlertDetail, ResolveStatus } from "./api/types";
+import { DemoBanner } from "./components/DemoBanner";
 import { Detail } from "./components/Detail";
 import { Feed, type LevelFilter, type StatusFilter } from "./components/Feed";
 import { Header } from "./components/Header";
@@ -107,6 +108,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggle}
       />
+      {import.meta.env.VITE_DEMO === "1" ? <DemoBanner /> : null}
       {stream.status !== "watching" ? (
         <p className={styles.lost}>The live watch is disconnected. Retrying.</p>
       ) : null}

@@ -7,6 +7,9 @@ import type {
   ResolveStatus,
   StatsResponse,
 } from "./types";
+import { loadReplayPlayer } from "../demo/replay";
+
+const DEMO = import.meta.env.VITE_DEMO === "1";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
@@ -16,12 +19,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function fetchAlerts(params?: {
+export async function fetchAlerts(params?: {
   limit?: number;
   cursor?: number;
   level?: string;
   status?: AlertStatus;
 }): Promise<AlertListResponse> {
+  if (DEMO) {
+    const replay = await loadReplayPlayer();
+    return replay.fetchAlerts(params);
+  }
   const query = new URLSearchParams();
   if (params?.limit !== undefined) query.set("limit", String(params.limit));
   if (params?.cursor !== undefined) query.set("cursor", String(params.cursor));
@@ -31,11 +38,19 @@ export function fetchAlerts(params?: {
   return request<AlertListResponse>(`/api/alerts${suffix}`);
 }
 
-export function fetchAlert(id: number): Promise<AlertDetail> {
+export async function fetchAlert(id: number): Promise<AlertDetail> {
+  if (DEMO) {
+    const replay = await loadReplayPlayer();
+    return replay.fetchAlert(id);
+  }
   return request<AlertDetail>(`/api/alerts/${id}`);
 }
 
-export function resolveAlert(id: number, status: ResolveStatus): Promise<AlertItem> {
+export async function resolveAlert(id: number, status: ResolveStatus): Promise<AlertItem> {
+  if (DEMO) {
+    const replay = await loadReplayPlayer();
+    return replay.resolveAlert(id, status);
+  }
   return request(`/api/alerts/${id}/resolve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -43,11 +58,19 @@ export function resolveAlert(id: number, status: ResolveStatus): Promise<AlertIt
   });
 }
 
-export function fetchStats(): Promise<StatsResponse> {
+export async function fetchStats(): Promise<StatsResponse> {
+  if (DEMO) {
+    const replay = await loadReplayPlayer();
+    return replay.fetchStats();
+  }
   return request<StatsResponse>("/api/stats");
 }
 
-export function fetchHealth(): Promise<HealthResponse> {
+export async function fetchHealth(): Promise<HealthResponse> {
+  if (DEMO) {
+    const replay = await loadReplayPlayer();
+    return replay.fetchHealth();
+  }
   return request<HealthResponse>("/api/health");
 }
 

@@ -1,0 +1,19 @@
+.banner {
+  margin: 0;
+  padding: 8px var(--margin);
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--size-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+.link {
+  color: var(--ink-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  color: var(--ink);
+}
