@@ -17,6 +17,20 @@ export function formatClock(iso: string): string {
   return `${hours}:${minutes}:${seconds}`;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function formatAxisTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+  const day = date.getUTCDate();
+  const month = MONTHS[date.getUTCMonth()] ?? "Jan";
+  const hours = String(date.getUTCHours()).padStart(2, "0");
+  const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+  return `${day} ${month} ${hours}:${minutes}`;
+}
+
 export function formatArrival(iso: string, nowMs: number = Date.now()): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) {

@@ -15,5 +15,6 @@ describe("Sparkline", () => {
     const { container } = render(<Sparkline series={[0, 2, 4]} />);
     expect(container.querySelector("polyline")).not.toBeNull();
     expect(container.querySelector("line")).toBeNull();
+    expect(container.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 280 24");
   });
 });

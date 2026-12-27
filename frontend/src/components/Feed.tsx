@@ -45,6 +45,7 @@ export function FeedRow({
   return (
     <button
       type="button"
+      data-alert-id={item.id}
       className={`${styles.row} ${selected ? styles.selected : ""} ${fresh ? styles.fresh : ""}`}
       onClick={() => onSelect(item.id)}
     >

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatArrival,
+  formatAxisTime,
   formatCurrency,
   formatPaymentTime,
   formatPrecisionNote,
@@ -29,6 +30,11 @@ describe("formatters", () => {
     expect(formatArrival("2026-01-01T14:09:40Z", now)).toBe("just now");
     expect(formatArrival("2026-01-01T14:07:00Z", now)).toBe("3 min ago");
     expect(formatArrival("2026-01-01T12:02:11Z", now)).toBe("12:02:11");
+  });
+
+  it("formats history axis labels with day, month and time", () => {
+    expect(formatAxisTime("2026-12-22T17:38:24Z")).toBe("22 Dec 17:38");
+    expect(formatAxisTime("not-a-date")).toBe("—");
   });
 
   it("adds the date to a simulated payment time from another day", () => {
