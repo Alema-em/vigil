@@ -32,7 +32,7 @@ The first run used the development compose file: uvicorn `--reload`, one worker.
 | bench, 4 workers | `UVICORN_WORKERS=4` | 50 | 49.85 | 150 | yes |
 | bench, 4 workers | same | 100 | 35.84 | 14855 | no |
 
-Raising the pool did not help on this machine; the 15.27 tx/s run looks like noise on a loaded laptop, and the later script-cache run recovered. One worker still tops out near 40 tx/s because each IsolationForest score takes about 16 ms on the event loop. Four workers keep up at 50 tx/s and fall behind at 100. Throughput on this hardware is modest.
+Raising the pool did not help on this machine; the 15.27 tx/s run looks like noise on a loaded laptop, and the later script-cache run recovered. At this point one worker topped out near 40 tx/s because each IsolationForest score ran for about 10 ms on the event loop (about 16 ms when measured from the host), and four workers kept up at 50 tx/s but fell behind at 100. The sections below show that cause being measured and removed.
 
 After the timing run below, the scorer and the Redis overlap were measured on the same bench override.
 
