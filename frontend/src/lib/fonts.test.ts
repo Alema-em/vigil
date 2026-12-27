@@ -58,4 +58,12 @@ describe("font stack", () => {
       }
     }
   });
+
+  it("turns off Caslon discretionary and historical ligatures", () => {
+    expect(fontsCss).toContain(
+      "font-variant-ligatures: common-ligatures no-discretionary-ligatures no-historical-ligatures;",
+    );
+    expect(fontsCss).toContain('font-feature-settings: "dlig" 0, "hlig" 0, "liga" 0, "clig" 0;');
+    expect(tokensCss).toContain('--font-serif: "Libre Caslon Text", serif;');
+  });
 });

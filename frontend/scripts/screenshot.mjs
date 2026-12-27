@@ -126,23 +126,29 @@ async function captureWordmark() {
         throw new Error("wordmark missing");
       }
       const height = 140;
-      const scale = height / 113;
-      const glyph = Math.max(8, height * (8 / 22));
+      const markHeight = Number(source.dataset.markHeight);
+      const ringDiameter = Number(source.dataset.ringDiameter);
+      const dotCx = Number(source.dataset.dotCx);
+      const dotCy = Number(source.dataset.dotCy);
+      const viewY = Number(source.dataset.viewY);
+      const scale = height / markHeight;
+      const visual = ringDiameter * scale;
+      const glyph = Math.max(3, (visual - 1.25) / 0.75);
       const clone = source.cloneNode(true);
       if (!(clone instanceof HTMLElement)) {
         throw new Error("wordmark clone failed");
       }
       clone.style.height = `${height}px`;
-      clone.style.width = `${294.85 * scale}px`;
+      clone.style.width = `${source.getBoundingClientRect().width * (height / source.getBoundingClientRect().height)}px`;
       const svg = clone.querySelector("svg");
       if (svg) {
-        svg.setAttribute("width", String(294.85 * scale));
+        svg.setAttribute("width", String(Number(svg.getAttribute("width")) * (height / source.getBoundingClientRect().height)));
         svg.setAttribute("height", String(height));
       }
       const eye = clone.querySelector("span");
       if (eye instanceof HTMLElement) {
-        eye.style.left = `${101.58 * scale - glyph / 2}px`;
-        eye.style.top = `${(-1.35 - -3) * scale - glyph / 2}px`;
+        eye.style.left = `${dotCx * scale - glyph / 2}px`;
+        eye.style.top = `${(dotCy - viewY) * scale - glyph / 2}px`;
         eye.style.width = `${glyph}px`;
         eye.style.height = `${glyph}px`;
         const glyphSvg = eye.querySelector("svg");

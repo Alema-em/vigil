@@ -33,3 +33,9 @@
   src: url("../../node_modules/@fontsource-variable/libre-franklin/files/libre-franklin-latin-wght-normal.woff2")
     format("woff2-variations");
 }
+
+/* Libre Caslon Text: drop discretionary/historical ligatures, and the liga st/sp forms. */
+:root {
+  font-variant-ligatures: common-ligatures no-discretionary-ligatures no-historical-ligatures;
+  font-feature-settings: "dlig" 0, "hlig" 0, "liga" 0, "clig" 0;
+}

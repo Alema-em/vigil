@@ -61,8 +61,37 @@ function buildMark(font, variant) {
   dotted.getPath(0, 0, size, { variation });
   const dottedBox = dotted.getBoundingBox();
   const scale = size / font.unitsPerEm;
-  const dotCx = firstI.x + ((dottedBox.x1 + dottedBox.x2) / 2) * scale;
-  const dotCy = baseline - dottedBox.y2 * scale - 3.6;
+  const firstIPath = font.charToGlyph("\u0131").getPath(firstI.x, baseline, size, { variation });
+  const verticalXs = [];
+  let previous = null;
+  for (const command of firstIPath.commands) {
+    if (
+      previous &&
+      command.x !== undefined &&
+      previous.x === command.x &&
+      previous.y !== command.y
+    ) {
+      verticalXs.push(command.x);
+    }
+    if (command.x !== undefined) {
+      previous = command;
+    }
+  }
+  const stemEdges = [...new Set(verticalXs)].sort((a, b) => a - b);
+  const stemLeft = stemEdges[1];
+  const stemRight = stemEdges[stemEdges.length - 2];
+  const stemWidth = stemRight - stemLeft;
+  const stemCx = (stemLeft + stemRight) / 2;
+  const vBox = font.charToGlyph("V").getPath(positions[0].x, baseline, size, { variation }).getBoundingBox();
+  const gBox = font.charToGlyph("g").getPath(positions[2].x, baseline, size, { variation }).getBoundingBox();
+  const lBox = font.charToGlyph("l").getPath(last.x, baseline, size, { variation }).getBoundingBox();
+  const overshoot = 1.25;
+  const ringTop = lBox.y1 - overshoot;
+  const leftLimit = vBox.x2 + stemWidth;
+  const rightLimit = gBox.x1 - stemWidth;
+  const ringDiameter = Math.min(stemCx - leftLimit, rightLimit - stemCx) * 2;
+  const dotCx = stemCx;
+  const dotCy = ringTop + ringDiameter / 2;
   const secondCx = secondI.x + ((dottedBox.x1 + dottedBox.x2) / 2) * scale;
   const secondCy = baseline - ((dottedBox.y2 + 920) / 2) * scale;
   const ruleX1 = last.x + last.advance - 2;
@@ -71,7 +100,10 @@ function buildMark(font, variant) {
   const width = Number((ruleX2 + 8).toFixed(2));
   const viewY = Number((minY - 6).toFixed(2));
   const height = Number((maxY - viewY + 6).toFixed(2));
-  const glyphSize = 8;
+  const headerHeight = 22;
+  const headerScale = headerHeight / height;
+  const visualAtHeader = ringDiameter * headerScale;
+  const glyphSize = Number(((visualAtHeader - 1.25) / 0.75).toFixed(3));
 
   const svg = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -99,6 +131,7 @@ function buildMark(font, variant) {
     dotCx,
     dotCy,
     glyphSize,
+    ringDiameter,
   };
 }
 
@@ -119,13 +152,19 @@ interface WordmarkProps {
 
 export function Wordmark({ status, flaggedLastMinute, height = 22 }: WordmarkProps) {
   const scale = height / ${mark.height};
-  const glyph = Math.max(${mark.glyphSize}, height * (${mark.glyphSize} / 22));
+  const visual = ${mark.ringDiameter.toFixed(2)} * scale;
+  const glyph = Math.max(3, (visual - 1.25) / 0.75);
   return (
     <span
       className={styles.mark}
       style={{ height, width: ${mark.width} * scale }}
       role="img"
       aria-label="Vigil"
+      data-mark-height="${mark.height}"
+      data-ring-diameter="${mark.ringDiameter.toFixed(2)}"
+      data-dot-cx="${mark.dotCx.toFixed(2)}"
+      data-dot-cy="${mark.dotCy.toFixed(2)}"
+      data-view-y="${mark.viewY}"
     >
       <svg
         viewBox="0 ${mark.viewY} ${mark.width} ${mark.height}"

@@ -13,13 +13,19 @@ interface WordmarkProps {
 
 export function Wordmark({ status, flaggedLastMinute, height = 22 }: WordmarkProps) {
   const scale = height / 113;
-  const glyph = Math.max(8, height * (8 / 22));
+  const visual = 20.50 * scale;
+  const glyph = Math.max(3, (visual - 1.25) / 0.75);
   return (
     <span
       className={styles.mark}
       style={{ height, width: 294.85 * scale }}
       role="img"
       aria-label="Vigil"
+      data-mark-height="113"
+      data-ring-diameter="20.50"
+      data-dot-cx="101.55"
+      data-dot-cy="12.00"
+      data-view-y="-3"
     >
       <svg
         viewBox="0 -3 294.85 113"
@@ -48,8 +54,8 @@ export function Wordmark({ status, flaggedLastMinute, height = 22 }: WordmarkPro
       <span
         className={styles.eye}
         style={{
-          left: 101.58 * scale - glyph / 2,
-          top: (-1.35 - -3) * scale - glyph / 2,
+          left: 101.55 * scale - glyph / 2,
+          top: (12.00 - -3) * scale - glyph / 2,
           width: glyph,
           height: glyph,
         }}
