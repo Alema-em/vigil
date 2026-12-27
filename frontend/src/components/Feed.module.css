@@ -100,9 +100,9 @@
 .mono,
 .amount,
 .risk {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--size-label);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -164,7 +164,7 @@
 .amount,
 .amountHead {
   text-align: right;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .currency {
@@ -172,7 +172,7 @@
 }
 
 .reason {
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-style: italic;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -183,12 +183,12 @@
 }
 
 .state {
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   padding: 32px 0;
 }
 
 .state code {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--size-label);
 }
 

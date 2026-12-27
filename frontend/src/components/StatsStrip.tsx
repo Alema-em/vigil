@@ -2,10 +2,12 @@ import type { StatsResponse } from "../api/types";
 import { useTween } from "../hooks/useTween";
 import { formatPrecision, formatPrecisionNote, reviewedCount } from "../lib/format";
 import { Sparkline } from "./Sparkline";
+import { WatchGlyph } from "./WatchGlyph";
 import styles from "./StatsStrip.module.css";
 
 interface StatsStripProps {
   stats: StatsResponse | null;
+  status?: "watching" | "reconnecting" | "offline";
 }
 
 function Numeral({ value, digits = 0 }: { value: number; digits?: number }) {
@@ -13,7 +15,7 @@ function Numeral({ value, digits = 0 }: { value: number; digits?: number }) {
   return <div className={styles.numeral}>{shown.toFixed(digits)}</div>;
 }
 
-export function StatsStrip({ stats }: StatsStripProps) {
+export function StatsStrip({ stats, status = "watching" }: StatsStripProps) {
   const rate = stats?.transactions_per_second ?? 0;
   const flagged = stats?.alerts_last_minute ?? 0;
   const high = stats?.open_alerts.high ?? 0;
@@ -35,7 +37,10 @@ export function StatsStrip({ stats }: StatsStripProps) {
       </div>
       <div className={styles.col}>
         <div className={styles.label}>Flagged in the last minute</div>
-        {stats ? <Numeral value={flagged} /> : <div className={styles.numeral}>—</div>}
+        <div className={styles.flagged}>
+          {stats ? <Numeral value={flagged} /> : <div className={styles.numeral}>—</div>}
+          <WatchGlyph status={status} flaggedLastMinute={flagged} size={28} />
+        </div>
         <div className={styles.note}>medium and high alerts since the last minute</div>
       </div>
       <div className={styles.col}>

@@ -21,15 +21,17 @@
 
 .resolved {
   margin-top: 8px;
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-style: italic;
 }
 
 .risk {
   font-family: var(--font-display);
-  font-weight: 300;
+  font-weight: 500;
   font-size: var(--size-numeral);
   font-optical-sizing: auto;
+  font-variation-settings: "opsz" 96;
+  font-variant-numeric: tabular-nums lining-nums;
   line-height: 1.1;
   margin: 8px 0 16px;
 }
@@ -56,6 +58,7 @@
   gap: 8px;
   align-items: baseline;
   margin-bottom: 6px;
+  font-family: var(--font-serif);
 }
 
 .mark {
@@ -75,6 +78,7 @@
 
 .legend {
   color: var(--ink-secondary);
+  font-family: var(--font-serif);
   font-size: var(--size-label);
 }
 
@@ -91,14 +95,15 @@
 
 .dl dd {
   margin: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--size-label);
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .ends {
   display: flex;
   justify-content: space-between;
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
   font-size: var(--size-label);
   color: var(--ink-secondary);
 }
@@ -140,7 +145,7 @@
 }
 
 .state {
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
 }
 
 @media (min-width: 1101px) {

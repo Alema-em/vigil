@@ -24,12 +24,19 @@
 
 .numeral {
   font-family: var(--font-display);
-  font-weight: 300;
+  font-weight: 500;
   font-size: var(--size-numeral);
   line-height: 1.1;
   font-optical-sizing: auto;
+  font-variation-settings: "opsz" 96;
   font-variant-numeric: tabular-nums lining-nums;
   margin: 8px 0;
+}
+
+.flagged {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .note {

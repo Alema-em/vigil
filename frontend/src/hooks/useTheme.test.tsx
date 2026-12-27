@@ -7,7 +7,13 @@ import { useTheme } from "./useTheme";
 function Probe() {
   const { theme, toggle } = useTheme();
   return (
-    <Header status="watching" modelReady={true} theme={theme} onToggleTheme={toggle} />
+    <Header
+      status="watching"
+      modelReady={true}
+      flaggedLastMinute={0}
+      theme={theme}
+      onToggleTheme={toggle}
+    />
   );
 }
 

@@ -81,6 +81,7 @@ async function capture(theme, filename, alertId) {
   }, theme);
   await waitForDemo(page);
   await selectAlert(page, alertId);
+  await page.locator(`[data-alert-id="${alertId}"]`).scrollIntoViewIfNeeded();
   await page.waitForTimeout(800);
   await mkdir(docs, { recursive: true });
   await page.screenshot({ path: path.join(docs, filename), fullPage: false });
@@ -95,3 +96,41 @@ await browser.close();
 
 await capture("paper", "dashboard.png", alertId);
 await capture("night", "dashboard-night.png", alertId);
+await captureWordmark();
+
+async function captureWordmark() {
+  const shots = [];
+  for (const theme of ["paper", "night"]) {
+    const browser = await chromium.launch();
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+      deviceScaleFactor: 2,
+    });
+    await page.addInitScript((value) => {
+      try {
+        localStorage.setItem("vigil-theme", value);
+      } catch {
+        /* ignore */
+      }
+    }, theme);
+    await page.goto(url, { waitUntil: "networkidle" });
+    const mark = page.getByRole("img", { name: "Vigil" });
+    await mark.waitFor({ timeout: 10000 });
+    shots.push(await mark.screenshot());
+    await browser.close();
+  }
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 800, height: 240 }, deviceScaleFactor: 1 });
+  const paper = shots[0].toString("base64");
+  const night = shots[1].toString("base64");
+  await page.setContent(`<!doctype html>
+    <html>
+      <body style="margin:0;display:inline-flex;flex-direction:column">
+        <div style="background:#f3efe7;padding:10px 12px"><img src="data:image/png;base64,${paper}" /></div>
+        <div style="background:#131211;padding:10px 12px"><img src="data:image/png;base64,${night}" /></div>
+      </body>
+    </html>`);
+  await mkdir(docs, { recursive: true });
+  await page.locator("body").screenshot({ path: path.join(docs, "wordmark.png") });
+  await browser.close();
+}

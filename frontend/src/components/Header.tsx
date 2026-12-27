@@ -1,10 +1,13 @@
 import type { StreamStatus } from "../api/types";
 import type { ThemeName } from "../hooks/useTheme";
+import { WatchGlyph } from "./WatchGlyph";
+import { Wordmark } from "./Wordmark";
 import styles from "./Header.module.css";
 
 interface HeaderProps {
   status: StreamStatus;
   modelReady: boolean | null;
+  flaggedLastMinute: number;
   theme: ThemeName;
   onToggleTheme: () => void;
 }
@@ -15,13 +18,18 @@ function statusLabel(status: StreamStatus): string {
   return "Offline";
 }
 
-export function Header({ status, modelReady, theme, onToggleTheme }: HeaderProps) {
-  const live = status === "watching";
+export function Header({
+  status,
+  modelReady,
+  flaggedLastMinute,
+  theme,
+  onToggleTheme,
+}: HeaderProps) {
   return (
     <header className={styles.header}>
       <div className={styles.brand}>
-        <span className={`${styles.watch} ${live ? styles.live : ""}`} aria-hidden="true" />
-        <span className={styles.word}>Vigil</span>
+        <WatchGlyph status={status} flaggedLastMinute={flaggedLastMinute} size={16} />
+        <Wordmark status={status} flaggedLastMinute={flaggedLastMinute} height={22} />
       </div>
       <div className={styles.meta}>
         <span className={styles.label}>{statusLabel(status)}</span>

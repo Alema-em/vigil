@@ -6,6 +6,7 @@ import { Feed, type LevelFilter, type StatusFilter } from "./components/Feed";
 import { Header } from "./components/Header";
 import { StatsStrip } from "./components/StatsStrip";
 import { useAlertStream } from "./hooks/useAlertStream";
+import { useFavicon } from "./hooks/useFavicon";
 import { useStats } from "./hooks/useStats";
 import { useTheme } from "./hooks/useTheme";
 import styles from "./App.module.css";
@@ -14,6 +15,7 @@ export default function App() {
   const { theme, toggle } = useTheme();
   const stream = useAlertStream();
   const { stats } = useStats();
+  useFavicon(stream.status, stats?.alerts_last_minute ?? 0);
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [manualId, setManualId] = useState<number | "cleared" | null>(null);
@@ -101,6 +103,7 @@ export default function App() {
       <Header
         status={stream.status}
         modelReady={stats?.model_ready ?? null}
+        flaggedLastMinute={stats?.alerts_last_minute ?? 0}
         theme={theme}
         onToggleTheme={toggle}
       />
@@ -108,7 +111,7 @@ export default function App() {
         <p className={styles.lost}>The live watch is disconnected. Retrying.</p>
       ) : null}
       {stream.lagged ? <p className={styles.lost}>The feed skipped messages and reloaded the list.</p> : null}
-      <StatsStrip stats={stats} />
+      <StatsStrip stats={stats} status={stream.status} />
       <div className={styles.split}>
         <Feed
           alerts={stream.alerts}

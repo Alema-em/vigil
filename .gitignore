@@ -22,3 +22,5 @@ loadtest/results/*
 prompts/
 PLAN.md
 CURSOR_START.md
+frontend/wordmark-lab.html
+frontend/wordmark-lab/

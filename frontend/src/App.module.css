@@ -13,7 +13,7 @@
   padding: 8px var(--margin);
   color: var(--ink-secondary);
   border-bottom: 1px solid var(--hairline);
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-style: italic;
 }
 

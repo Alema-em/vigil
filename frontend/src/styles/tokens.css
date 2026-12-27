@@ -30,9 +30,9 @@
 }
 
 :root {
-  --font-display: "Newsreader Variable", "Newsreader", serif;
-  --font-ui: "Instrument Sans", sans-serif;
-  --font-mono: "IBM Plex Mono", monospace;
+  --font-display: "Bodoni Moda Variable", serif;
+  --font-serif: "Libre Caslon Text", serif;
+  --font-ui: "Libre Franklin Variable", sans-serif;
   --size-label: 11px;
   --size-body: 14px;
   --size-word: 22px;

@@ -1,0 +1,30 @@
+.glyph {
+  display: block;
+  flex: 0 0 auto;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.pupil {
+  transition: r 600ms ease-out;
+}
+
+.breathe {
+  animation: vigil-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes vigil-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .breathe {
+    animation: none;
+  }
+}

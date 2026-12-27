@@ -1,0 +1,20 @@
+.mark {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.mark svg {
+  display: block;
+  overflow: visible;
+}
+
+.eye {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
