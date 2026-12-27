@@ -23,6 +23,9 @@
   margin-top: 8px;
   font-family: var(--font-serif);
   font-style: italic;
+  font-kerning: normal;
+  font-variant-numeric: proportional-nums;
+  letter-spacing: normal;
 }
 
 .risk {
@@ -59,6 +62,9 @@
   align-items: baseline;
   margin-bottom: 6px;
   font-family: var(--font-serif);
+  font-kerning: normal;
+  font-variant-numeric: proportional-nums;
+  letter-spacing: normal;
 }
 
 .mark {
@@ -80,6 +86,9 @@
   color: var(--ink-secondary);
   font-family: var(--font-serif);
   font-size: var(--size-label);
+  font-kerning: normal;
+  font-variant-numeric: proportional-nums;
+  letter-spacing: normal;
 }
 
 .dl {
@@ -105,6 +114,7 @@
   justify-content: space-between;
   font-family: var(--font-ui);
   font-size: var(--size-label);
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--ink-secondary);
 }
 
@@ -146,6 +156,9 @@
 
 .state {
   font-family: var(--font-serif);
+  font-kerning: normal;
+  font-variant-numeric: proportional-nums;
+  letter-spacing: normal;
 }
 
 @media (min-width: 1101px) {

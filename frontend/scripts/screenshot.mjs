@@ -20,9 +20,13 @@ const MODEL_REASONS = new Set([
 async function waitForDemo(page) {
   await page.goto(url, { waitUntil: "networkidle" });
   await page.waitForFunction(
-    () => {
+    async () => {
       const text = document.body.innerText;
-      return text.includes("HIGH") && !text.includes("Payments per second\n0.0");
+      if (!text.includes("HIGH")) return false;
+      const response = await fetch("/api/stats");
+      if (!response.ok) return false;
+      const body = await response.json();
+      return Number(body.transactions_per_second) > 0;
     },
     { timeout: 60000 },
   );
@@ -97,14 +101,15 @@ await browser.close();
 await capture("paper", "dashboard.png", alertId);
 await capture("night", "dashboard-night.png", alertId);
 await captureWordmark();
+await captureWordmarkVariants();
 
 async function captureWordmark() {
   const shots = [];
   for (const theme of ["paper", "night"]) {
     const browser = await chromium.launch();
     const page = await browser.newPage({
-      viewport: { width: 1440, height: 1000 },
-      deviceScaleFactor: 2,
+      viewport: { width: 1600, height: 700 },
+      deviceScaleFactor: 4,
     });
     await page.addInitScript((value) => {
       try {
@@ -114,23 +119,90 @@ async function captureWordmark() {
       }
     }, theme);
     await page.goto(url, { waitUntil: "networkidle" });
-    const mark = page.getByRole("img", { name: "Vigil" });
-    await mark.waitFor({ timeout: 10000 });
-    shots.push(await mark.screenshot());
+    await page.getByRole("img", { name: "Vigil" }).waitFor({ timeout: 10000 });
+    await page.evaluate((value) => {
+      const source = document.querySelector('[aria-label="Vigil"]');
+      if (!(source instanceof HTMLElement)) {
+        throw new Error("wordmark missing");
+      }
+      const height = 140;
+      const scale = height / 113;
+      const glyph = Math.max(8, height * (8 / 22));
+      const clone = source.cloneNode(true);
+      if (!(clone instanceof HTMLElement)) {
+        throw new Error("wordmark clone failed");
+      }
+      clone.style.height = `${height}px`;
+      clone.style.width = `${294.85 * scale}px`;
+      const svg = clone.querySelector("svg");
+      if (svg) {
+        svg.setAttribute("width", String(294.85 * scale));
+        svg.setAttribute("height", String(height));
+      }
+      const eye = clone.querySelector("span");
+      if (eye instanceof HTMLElement) {
+        eye.style.left = `${101.58 * scale - glyph / 2}px`;
+        eye.style.top = `${(-1.35 - -3) * scale - glyph / 2}px`;
+        eye.style.width = `${glyph}px`;
+        eye.style.height = `${glyph}px`;
+        const glyphSvg = eye.querySelector("svg");
+        if (glyphSvg) {
+          glyphSvg.setAttribute("width", String(glyph));
+          glyphSvg.setAttribute("height", String(glyph));
+          glyphSvg.style.animation = "none";
+          glyphSvg.style.opacity = "1";
+        }
+      }
+      const bg = value === "paper" ? "#f3efe7" : "#131211";
+      const ink = value === "paper" ? "#1b1a17" : "#ece7dc";
+      const overlay = document.createElement("div");
+      overlay.id = "wordmark-export";
+      overlay.style.cssText = `position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:${bg};color:${ink};`;
+      const pad = document.createElement("div");
+      pad.id = "wordmark-crop";
+      pad.style.cssText = `display:inline-block;padding:28px 32px;background:${bg};color:${ink};`;
+      pad.appendChild(clone);
+      overlay.appendChild(pad);
+      document.body.appendChild(overlay);
+    }, theme);
+    shots.push(await page.locator("#wordmark-crop").screenshot());
     await browser.close();
   }
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 800, height: 240 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1800, height: 1400 }, deviceScaleFactor: 1 });
   const paper = shots[0].toString("base64");
   const night = shots[1].toString("base64");
   await page.setContent(`<!doctype html>
     <html>
       <body style="margin:0;display:inline-flex;flex-direction:column">
-        <div style="background:#f3efe7;padding:10px 12px"><img src="data:image/png;base64,${paper}" /></div>
-        <div style="background:#131211;padding:10px 12px"><img src="data:image/png;base64,${night}" /></div>
+        <img src="data:image/png;base64,${paper}" />
+        <img src="data:image/png;base64,${night}" />
       </body>
     </html>`);
   await mkdir(docs, { recursive: true });
   await page.locator("body").screenshot({ path: path.join(docs, "wordmark.png") });
+  await browser.close();
+}
+
+async function captureWordmarkVariants() {
+  const lab = path.join(root, "frontend", "wordmark-lab.html");
+  const browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 1600, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  await page.goto(`file:///${lab.replaceAll("\\", "/")}`, { waitUntil: "load" });
+  await page.addStyleTag({
+    content: `
+      body { width: max-content; }
+      section { padding: 28px 32px; }
+      .row { gap: 56px; }
+      .h22 { height: 56px; }
+      .h44 { height: 112px; }
+      figcaption { font-size: 16px; }
+    `,
+  });
+  await mkdir(docs, { recursive: true });
+  await page.locator("body").screenshot({ path: path.join(docs, "wordmark-variants.png") });
   await browser.close();
 }

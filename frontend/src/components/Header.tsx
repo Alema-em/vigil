@@ -28,11 +28,13 @@ export function Header({
   return (
     <header className={styles.header}>
       <div className={styles.brand}>
-        <WatchGlyph status={status} flaggedLastMinute={flaggedLastMinute} size={16} />
         <Wordmark status={status} flaggedLastMinute={flaggedLastMinute} height={22} />
       </div>
       <div className={styles.meta}>
-        <span className={styles.label}>{statusLabel(status)}</span>
+        <span className={styles.status}>
+          <WatchGlyph status={status} flaggedLastMinute={flaggedLastMinute} size={16} />
+          <span className={styles.label}>{statusLabel(status)}</span>
+        </span>
         <span className={styles.label}>
           {modelReady === null ? "—" : modelReady ? "Model ready" : "Model missing"}
         </span>

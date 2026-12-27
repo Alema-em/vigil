@@ -1,3 +1,4 @@
+import { sparklinePoints } from "../lib/sparkline";
 import styles from "./Sparkline.module.css";
 
 interface SparklineProps {
@@ -7,9 +8,8 @@ interface SparklineProps {
 export function Sparkline({ series }: SparklineProps) {
   const width = 280;
   const height = 24;
-  const idle = series.length === 0 || series.every((value) => value === 0);
-  if (idle) {
-    const y = height - 1;
+  const points = sparklinePoints(series, width, height);
+  if (points.length === 0) {
     return (
       <svg
         className={styles.spark}
@@ -19,9 +19,9 @@ export function Sparkline({ series }: SparklineProps) {
       >
         <line
           x1="0"
-          y1={y}
+          y1={height / 2}
           x2={width}
-          y2={y}
+          y2={height / 2}
           stroke="var(--hairline)"
           strokeWidth="1"
           strokeDasharray="2 3"
@@ -30,17 +30,7 @@ export function Sparkline({ series }: SparklineProps) {
       </svg>
     );
   }
-  const max = Math.max(1, ...series);
-  const points = series
-    .map((value, index) => {
-      const x = series.length <= 1 ? 0 : (index / (series.length - 1)) * width;
-      const y = height - (value / max) * (height - 2) - 1;
-      return `${x},${y}`;
-    })
-    .join(" ");
-  const last = series[series.length - 1] ?? 0;
-  const lastX = width;
-  const lastY = height - (last / max) * (height - 2) - 1;
+  const last = points[points.length - 1];
   return (
     <svg
       className={styles.spark}
@@ -52,10 +42,10 @@ export function Sparkline({ series }: SparklineProps) {
         fill="none"
         stroke="currentColor"
         strokeWidth="1"
-        points={points}
+        points={points.map((point) => `${point.x},${point.y}`).join(" ")}
         vectorEffect="non-scaling-stroke"
       />
-      <circle cx={lastX} cy={lastY} r="1.5" fill="currentColor" />
+      {last ? <circle cx={last.x} cy={last.y} r="1.5" fill="currentColor" /> : null}
     </svg>
   );
 }
