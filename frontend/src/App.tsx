@@ -135,6 +135,7 @@ export default function App() {
           emptyFeed={visible.length === 0}
           onConfirm={() => void resolve("true_positive")}
           onLegitimate={() => void resolve("false_positive")}
+          onSelectAlert={setManualId}
         />
       </div>
     </div>

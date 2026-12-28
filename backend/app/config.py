@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     state_ttl_seconds: int = Field(default=7 * 24 * 3600, gt=0)
     velocity_ttl_multiplier: int = Field(default=2, ge=1)
 
+    # Shared device: more than `shared_device_max_accounts` distinct accounts on one
+    # device inside the rolling event-time window.
+    shared_device_max_accounts: int = Field(default=3, gt=0)
+    shared_device_window_seconds: int = Field(default=24 * 3600, gt=0)
+
     # Combined risk (noisy-or). Levels: low < 40, medium 40 to 69, high >= 70.
     risk_medium_threshold: int = Field(default=40, ge=0, le=100)
     risk_high_threshold: int = Field(default=70, ge=0, le=100)

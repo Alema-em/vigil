@@ -2,7 +2,7 @@
 
 Live demo: [https://alema-em.github.io/vigil/](https://alema-em.github.io/vigil/). It is a recorded replay of the simulator.
 
-Vigil scores card payments as they arrive. Three Redis-backed rules and a calibrated IsolationForest produce a 0–100 risk, medium and high scores become alerts, and a ledger dashboard follows the live stream.
+Vigil scores card payments as they arrive. Four Redis-backed rules and a calibrated IsolationForest produce a 0–100 risk, medium and high scores become alerts, and a ledger dashboard follows the live stream.
 
 ![Paper theme dashboard](docs/dashboard.png)
 
@@ -13,6 +13,7 @@ Vigil scores card payments as they arrive. Three Redis-backed rules and a calibr
 | Velocity | more than 5 payments on one card in 120 seconds |
 | Impossible travel | two payments too far apart for the time between them |
 | Amount outlier | a payment more than 3 standard deviations above the account mean |
+| Shared device | more than 3 accounts on one device in 24 hours |
 
 The forest scores six features built from the account and card history. Its raw score is percentile-ranked against held-out normal traffic so a typical payment stays near zero and only the tail reaches the medium alert line.
 
@@ -49,14 +50,14 @@ Open http://localhost:8080. `make frontend-dev` serves the same UI on port 5173.
 
 ## Results
 
-Held-out window: days 22–30 of a 30-day, 200-account dataset (6233 transactions, 485 fraud, 70 episodes). Medium alert threshold: risk ≥ 40.
+Held-out window: days 22–30 of a 30-day, 200-account dataset (6322 transactions, 574 fraud, 81 episodes). Medium alert threshold: risk ≥ 40.
 
 | mode | precision | recall | F1 | FPR (normals) | episode recall |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| rules | 0.948 | 0.530 | 0.680 | 0.002 | 0.914 |
-| combined | 0.867 | 0.594 | 0.705 | 0.008 | 1.000 |
+| rules | 0.841 | 0.552 | 0.667 | 0.010 | 0.938 |
+| combined | 0.787 | 0.678 | 0.728 | 0.018 | 1.000 |
 
-Combined catches all 70 held-out episodes, including the six that rules missed. Full tables: [docs/evaluation.md](docs/evaluation.md).
+Combined catches all 81 held-out episodes, including the five that rules missed. Ring-episode recall is 1.000 with the shared-device rule and 0.000 without it. Full tables: [docs/evaluation.md](docs/evaluation.md).
 
 Ingest throughput on an Intel Core Ultra 5 125H, 15.6 GB RAM, Docker Desktop with WSL2. Mixed simulator traffic, 15 seconds per step. After rows are the median of three runs.
 
@@ -66,11 +67,11 @@ Ingest throughput on an Intel Core Ultra 5 125H, 15.6 GB RAM, Docker Desktop wit
 | bench override, 1 worker, before scorer | 50 | 40.25 | 3332 | no |
 | bench override, 4 workers, before scorer | 50 | 49.85 | 150 | yes |
 | bench override, 4 workers, before scorer | 100 | 35.84 | 14855 | no |
-| bench override, 1 worker | 100 | 99.79 | 116.02 | yes |
-| bench override, 4 workers | 100 | 99.67 | 86.67 | yes |
-| bench override, 4 workers | 200 | 107.73 | 10070.13 | no |
+| bench override, 1 worker | 100 | 99.68 | 119.84 | 2/3 |
+| bench override, 4 workers | 100 | 99.73 | 85.37 | yes |
+| bench override, 4 workers | 200 | 89.12 | 12566.24 | no |
 
-One worker and four workers both keep up at 100 tx/s. Both fall behind at 200. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
+Four workers keep up at 100 tx/s. With 1 worker, only two of three runs kept up at 100 tx/s. Both fall behind at 200. These rows include the shared-device rule. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
 
 ## Design decisions
 
@@ -86,12 +87,12 @@ The forest is unsupervised because live labels arrive late. Calibration and the 
 ## Roadmap
 
 - [x] Ingest API and storage
-- [x] Rules engine: velocity, impossible travel, amount outlier
+- [x] Rules engine: velocity, impossible travel, amount outlier, shared device
 - [x] Event-time simulator with labeled fraud patterns
 - [x] Calibrated IsolationForest, noisy-or risk, held-out evaluation
 - [x] Live alert stream, alerts API and dashboard
 - [x] Load test, CI and published benchmarks
-- [ ] Linked-account graph and fraud ring detection (planned, not built)
+- [x] Shared-device rule, fraud rings and linked accounts in the case file
 
 ## Layout
 

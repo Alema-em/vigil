@@ -21,6 +21,7 @@ FraudPattern = Literal[
     "burst",
     "impossible_travel",
     "low_and_slow",
+    "fraud_ring",
 ]
 
 # Patterns used for coverage guarantees and random injection.
@@ -42,6 +43,7 @@ class LabeledTransaction:
     is_fraud: bool
     pattern: FraudPattern | None
     episode_id: str | None = None
+    ring_id: str | None = None
 
 
 IdFactory = Callable[[], UUID]
@@ -98,8 +100,19 @@ def _tx(
     )
 
 
-def _label(tx: Transaction, pattern: FraudPattern, episode_id: str | None) -> LabeledTransaction:
-    return LabeledTransaction(transaction=tx, is_fraud=True, pattern=pattern, episode_id=episode_id)
+def _label(
+    tx: Transaction,
+    pattern: FraudPattern,
+    episode_id: str | None,
+    ring_id: str | None = None,
+) -> LabeledTransaction:
+    return LabeledTransaction(
+        transaction=tx,
+        is_fraud=True,
+        pattern=pattern,
+        episode_id=episode_id,
+        ring_id=ring_id,
+    )
 
 
 def inject_card_testing(
@@ -384,6 +397,58 @@ def inject_low_and_slow(
                 episode_id,
             )
         )
+    return sorted(labeled, key=lambda item: item.transaction.timestamp)
+
+
+def inject_fraud_ring(
+    accounts: list[Account],
+    start: datetime,
+    rng: random.Random,
+    next_id: IdFactory,
+    *,
+    episode_id: str | None = None,
+    ring_id: str | None = None,
+) -> list[LabeledTransaction]:
+    """4 to 8 accounts share one or two devices and buy at a few shared merchants.
+
+    Purchases stay small to medium and stretch over a few hours so a single
+    account does not look like a velocity burst.
+    """
+    if len(accounts) < 4:
+        raise ValueError("a fraud ring needs at least 4 accounts")
+    size = rng.randint(4, min(8, len(accounts)))
+    members = rng.sample(accounts, size)
+    device_count = rng.randint(1, 2)
+    ring_key = ring_id or episode_id or "ring"
+    devices = tuple(f"dev_ring_{ring_key}_{slot}" for slot in range(device_count))
+    merchant_count = rng.randint(2, 3)
+    merchants = rng.sample(list(MERCHANT_POOL), merchant_count)
+    span_seconds = rng.uniform(2 * 3600, 5 * 3600)
+    labeled: list[LabeledTransaction] = []
+    for account in members:
+        payment_count = rng.randint(1, 2)
+        home = City(account.home_city, account.home_lat, account.home_lon, "UTC")
+        for _ in range(payment_count):
+            when = start + timedelta(seconds=rng.uniform(0, span_seconds))
+            amount = money(rng.uniform(8.0, min(60.0, float(account.spend_max) + 10.0)))
+            lat, lon = _jitter(rng, home, scale=0.03)
+            labeled.append(
+                _label(
+                    _tx(
+                        account=account,
+                        when=when,
+                        amount=amount,
+                        merchant=rng.choice(merchants),
+                        device_id=rng.choice(devices),
+                        lat=lat,
+                        lon=lon,
+                        next_id=next_id,
+                    ),
+                    "fraud_ring",
+                    episode_id,
+                    ring_id,
+                )
+            )
     return sorted(labeled, key=lambda item: item.transaction.timestamp)
 
 

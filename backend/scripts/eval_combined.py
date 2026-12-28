@@ -159,12 +159,15 @@ async def evaluate_combined(
 
     episode_members: dict[str, set[UUID]] = defaultdict(set)
     episode_pattern: dict[str, str] = {}
+    ring_episodes: set[str] = set()
     for row in eval_txs:
         label = truth_by_id.get(row.id)
         if label and label.is_fraud and label.episode_id:
             episode_members[label.episode_id].add(row.id)
             if label.pattern:
                 episode_pattern[label.episode_id] = label.pattern
+            if label.ring_id or label.pattern == "fraud_ring":
+                ring_episodes.add(label.episode_id)
 
     model = load_anomaly_model(model_path)
     by_account: dict[str, list[Transaction]] = defaultdict(list)
@@ -209,6 +212,11 @@ async def evaluate_combined(
     supervised = {tx_id: score for tx_id, score in supervised.items() if tx_id in universe}
 
     rules_flagged = _flagged_by_rules(results, universe)
+    rules_without_shared = {
+        row.transaction_id
+        for row in results
+        if row.triggered and row.name != "shared_device" and row.transaction_id in universe
+    }
     # ML-only at medium: calibrated anomaly mapped through the same risk scale alone
     # (noisy-or with max_rule=0): risk = round(100 * 0.6 * anomaly) >= medium
     # ↔ anomaly >= medium / 60.
@@ -340,6 +348,33 @@ async def evaluate_combined(
             f"| {len(pattern_episodes)} |"
         )
 
+    ring_with = episode_metrics(
+        flagged_txs=rules_flagged,
+        episode_members=episode_members,
+        fraud_episodes=ring_episodes,
+    )
+    ring_without = episode_metrics(
+        flagged_txs=rules_without_shared,
+        episode_members=episode_members,
+        fraud_episodes=ring_episodes,
+    )
+    lines.extend(
+        [
+            "",
+            "## Ring-episode recall",
+            "",
+            "A ring episode is caught if any of its transactions is flagged. "
+            "The second row drops the shared-device rule so the rule's contribution is visible.",
+            "",
+            "| rules | recall | caught | episodes |",
+            "| --- | ---: | ---: | ---: |",
+            f"| with shared_device | {fmt(ring_with.recall).strip()} | "
+            f"{ring_with.true_positives} | {ring_with.support} |",
+            f"| without shared_device | {fmt(ring_without.recall).strip()} | "
+            f"{ring_without.true_positives} | {ring_without.support} |",
+        ]
+    )
+
     lines.extend(
         [
             "",
@@ -351,7 +386,7 @@ async def evaluate_combined(
             "- Combined risk uses noisy-or: "
             "`risk = round(100 * (1 - (1 - max_rule) * (1 - 0.6 * anomaly)))`. "
             "ML alone can reach medium but not high.",
-            "- Supervised (HistGradientBoosting on the 6 features + 3 rule scores) is a "
+            "- Supervised (HistGradientBoosting on the 6 features + 4 rule scores) is a "
             "labeled reference ceiling, not the production path. See docs/decisions.md.",
             "- Episode split for the supervised model uses each episode's first timestamp "
             "so no fraud sequence straddles the train/eval boundary.",
@@ -369,6 +404,12 @@ async def evaluate_combined(
             f"{fmt(_fpr(m, normal_count))}  "
             f"epR {fmt(e.recall)} ({e.true_positives}/{e.support})"
         )
+    print(
+        f"ring episodes  with shared_device {fmt(ring_with.recall)} "
+        f"({ring_with.true_positives}/{ring_with.support})  "
+        f"without {fmt(ring_without.recall)} "
+        f"({ring_without.true_positives}/{ring_without.support})"
+    )
     print(f"ML average precision: {ap:.3f}")
     return "\n".join(lines)
 

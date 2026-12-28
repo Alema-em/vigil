@@ -32,6 +32,8 @@ def test_rule_thresholds_default_to_the_plan(monkeypatch: pytest.MonkeyPatch) ->
     assert settings.geo_min_distance_km == 100
     assert settings.amount_min_history == 10
     assert settings.amount_sigma == 3
+    assert settings.shared_device_max_accounts == 3
+    assert settings.shared_device_window_seconds == 24 * 3600
 
 
 def test_rule_thresholds_are_overridable_by_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -39,11 +41,15 @@ def test_rule_thresholds_are_overridable_by_environment(monkeypatch: pytest.Monk
     monkeypatch.setenv("VELOCITY_WINDOW_SECONDS", "60")
     monkeypatch.setenv("GEO_MAX_SPEED_KMH", "700.5")
     monkeypatch.setenv("AMOUNT_SIGMA", "4")
+    monkeypatch.setenv("SHARED_DEVICE_MAX_ACCOUNTS", "4")
+    monkeypatch.setenv("SHARED_DEVICE_WINDOW_SECONDS", "3600")
     settings = Settings()
     assert settings.velocity_max_payments == 8
     assert settings.velocity_window_seconds == 60
     assert settings.geo_max_speed_kmh == 700.5
     assert settings.amount_sigma == 4
+    assert settings.shared_device_max_accounts == 4
+    assert settings.shared_device_window_seconds == 3600
 
 
 def test_db_pool_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,6 +69,8 @@ def test_db_pool_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         ("AMOUNT_SIGMA", "0"),
         ("AMOUNT_MIN_HISTORY", "0"),
         ("STATE_TTL_SECONDS", "0"),
+        ("SHARED_DEVICE_MAX_ACCOUNTS", "0"),
+        ("SHARED_DEVICE_WINDOW_SECONDS", "0"),
     ],
 )
 def test_invalid_thresholds_are_rejected(

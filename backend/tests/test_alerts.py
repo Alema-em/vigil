@@ -83,8 +83,31 @@ async def test_alert_detail_includes_history(client: AsyncClient) -> None:
     assert body["transaction"]["id"] in ids
     assert "rule_results" in body
     assert "account_history" in body
+    assert "linked_accounts" in body
     missing = await client.get("/alerts/999999")
     assert missing.status_code == 404
+
+
+async def test_alert_detail_lists_linked_accounts(client: AsyncClient) -> None:
+    for index in range(4):
+        payload = _payload(
+            index * 30,
+            account_id=f"acc_link_{index}",
+            card_id=f"card_link_{index}",
+            device_id="dev_link_ring",
+            amount="400.00",
+        )
+        assert (await client.post("/transactions", json=payload)).status_code == 201
+    listing = (await client.get("/alerts")).json()["items"]
+    ring_alerts = [item for item in listing if item["account_id"].startswith("acc_link_")]
+    assert ring_alerts
+    detail = (await client.get(f"/alerts/{ring_alerts[0]['id']}")).json()
+    linked = detail["linked_accounts"]
+    assert linked is not None
+    account_ids = {row["account_id"] for row in linked["accounts"]}
+    assert len(account_ids) >= 2
+    assert "dev_link_ring" in linked["shared_device_ids"]
+    assert linked["open_alert_count"] >= 1
 
 
 async def test_resolve_flow_idempotent_and_validated(client: AsyncClient) -> None:

@@ -4,7 +4,7 @@
 
 Real card networks label fraud late and sparsely. An IsolationForest trained only on normals matches that constraint: it does not need fraud labels at train time, and calibration uses held-out normals rather than the fit window.
 
-The supervised HistGradientBoostingClassifier (six ML features plus the three rule scores, episode-aware split on days 1–21 vs 22–30) is reported as “supervised (reference)” in evaluation. It shows how much headroom labels buy. It is not the live scoring path, and it never uses `episode_id` or `pattern` as features.
+The supervised HistGradientBoostingClassifier (six ML features plus the four rule scores, episode-aware split on days 1–21 vs 22–30) is reported as “supervised (reference)” in evaluation. It shows how much headroom labels buy. It is not the live scoring path, and it never uses `episode_id` or `pattern` as features.
 
 ## Calibrated percentiles instead of a fixed sigmoid
 
@@ -43,24 +43,26 @@ After the timing run below, the scorer and the Redis overlap were measured on th
 | bench, 1 worker | rules and features overlapped | 50 | 49.69 | 1001 | yes |
 | bench, 1 worker | rules and features overlapped | 100 | 66.56 | 7965 | no |
 
-A later 1-worker sweep kept up at 100 (91.93 tx/s). The three-run medians below are the numbers to use; single sweeps on this laptop move around.
+Single sweeps on this laptop move around. The three-run medians below are the numbers to use.
 
 Two other changes were tried and reverted. Inserting the three rule-result rows with one Core `INSERT` raised the unqueued commit p50 from 3.24 ms to 5.08 ms, because the insert became an extra round trip before commit. Turning off `pool_pre_ping` did not lower stage times.
 
-Final bench runs, median of three. The load test stops at the first step that does not keep up, so 400 and 800 tx/s were not reached.
+Final bench runs, median of three, remeasured with the shared-device rule on. The load test stops at the first step that does not keep up, so 400 and 800 tx/s were not reached. Mixed traffic is still 400 accounts, 40 days, seed 99, 5% fraud; the simulator now emits 60256 payments because rings are included.
 
 | setup | target tx/s | achieved tx/s | p95 ms | kept up |
 | --- | ---: | ---: | ---: | --- |
-| bench, 1 worker | 50 | 49.84 | 70.03 | yes |
-| bench, 1 worker | 100 | 99.79 | 116.02 | yes |
-| bench, 1 worker | 200 | 41.76 | 11689.91 | no |
-| bench, 4 workers | 50 | 49.88 | 68.06 | yes |
-| bench, 4 workers | 100 | 99.67 | 86.67 | yes |
-| bench, 4 workers | 200 | 107.73 | 10070.13 | no |
+| bench, 1 worker | 50 | 49.88 | 76.74 | yes |
+| bench, 1 worker | 100 | 99.68 | 119.84 | 2/3 |
+| bench, 1 worker | 200 | 36.79 | 13796.84 | no |
+| bench, 4 workers | 50 | 49.93 | 74.63 | yes |
+| bench, 4 workers | 100 | 99.73 | 85.37 | yes |
+| bench, 4 workers | 200 | 89.12 | 12566.24 | no |
 
-Headline row: bench override, 4 workers, target 100 tx/s, median of three runs, achieved 99.67 tx/s, p95 86.67 ms, kept up. One worker also kept up at 100 tx/s on all three runs (median 99.79 tx/s, p95 116.02 ms). At 200 tx/s both setups fall behind. The load generator is not the limit: at 200 tx/s with 4 workers, p95 is about 10 s, so requests are waiting on the API. What remains is DB commit (about 3.1 ms unqueued), Docker Desktop on WSL2, and this laptop CPU.
+The one-worker 200 tx/s row is the median of the two runs that reached that step. The first one-worker run missed 100 tx/s (achieved 66.09, p95 7530.09 ms) and stopped there; the next two kept up at 100.
 
-`loadtest/results/latest.json` is the third four-worker run (achieved 99.67 tx/s at target 100).
+Headline row: bench override, 4 workers, target 100 tx/s, median of three runs, achieved 99.73 tx/s, p95 85.37 ms, kept up. With 1 worker, only two of three runs kept up at 100 tx/s; the median is 99.68 tx/s, p95 119.84 ms. At 200 tx/s both setups fall behind. The load generator is not the limit: at 200 tx/s with 4 workers, p95 is about 12.6 s, so requests are waiting on the API. What remains is DB commit (about 3.1 ms unqueued), Docker Desktop on WSL2, and this laptop CPU.
+
+`loadtest/results/latest.json` is the third four-worker run (achieved 99.73 tx/s at target 100).
 
 ## Per-stage ingest timing (before the fast scorer)
 
@@ -113,3 +115,11 @@ Two hundred sequential POSTs from inside the backend container, one worker, timi
 | publish | 0.39 |
 
 Rules and features now run together; their p50 values overlap, so they do not add. ML score fell from 10.34 ms to 0.29 ms. DB commit is the largest remaining stage.
+
+## Shared device instead of a graph database
+
+A fraud ring is several accounts that share a device inside a day. The live signal is a distinct-account count on `device_id`, which Redis already stores well as a sorted set in event time. The case file only needs the connected component around the open alert, and a small union-find over those sets is enough. A graph database would add a second store, a second failure mode and a cache that can go stale after resolve, without changing the rule.
+
+The threshold is 3 accounts. Two accounts on a family tablet stay quiet. The simulator also places a few households of four on one device, so the rule produces some legitimate false positives. Those are the cost of catching rings that no single account shows. Ring-episode recall with and without the rule is in `docs/evaluation.md`.
+
+On the regenerated held-out window, combined F1 rose from 0.705 to 0.728 and episode recall stayed at 1.000. Precision fell (rules 0.948 to 0.841, combined 0.867 to 0.787) and the rules F1 slipped from 0.680 to 0.667, mostly from household false positives and from ring payments that other rules never saw. The shared-device rule is what catches the ring episodes: 11/11 with it, 0/11 without it.

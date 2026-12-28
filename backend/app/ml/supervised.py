@@ -1,9 +1,9 @@
 """Supervised reference model (HistGradientBoostingClassifier).
 
 Production stays unsupervised. This baseline shows the ceiling when labels exist.
-Features: the six ML features plus the three rule scores. Never uses episode_id
-or pattern. Episode-aware chronological split: an episode belongs entirely to
-train or eval based on its first transaction's timestamp.
+Features: the six ML features plus the four rule scores. Never uses episode_id,
+pattern or ring_id. Episode-aware chronological split: an episode belongs entirely
+to train or eval based on its first transaction's timestamp.
 """
 
 from __future__ import annotations
@@ -21,7 +21,12 @@ from app.db import GroundTruthRow, RuleResultRow, TransactionRow
 from app.ml.features import FEATURE_NAMES, features_from_history
 from app.models import Transaction
 
-RULE_FEATURE_NAMES: tuple[str, ...] = ("rule_velocity", "rule_geo", "rule_amount")
+RULE_FEATURE_NAMES: tuple[str, ...] = (
+    "rule_velocity",
+    "rule_geo",
+    "rule_amount",
+    "rule_shared_device",
+)
 SUPERVISED_FEATURE_NAMES: tuple[str, ...] = FEATURE_NAMES + RULE_FEATURE_NAMES
 
 
@@ -99,6 +104,7 @@ def build_supervised_split(
             scores.get("velocity", 0.0),
             scores.get("geo", 0.0),
             scores.get("amount", 0.0),
+            scores.get("shared_device", 0.0),
         ]
         y = 1 if label.is_fraud else 0
 

@@ -107,6 +107,7 @@ async def load_ground_truth(path: Path) -> int:
                     is_fraud=bool(payload["is_fraud"]),
                     pattern=str(pattern) if pattern else None,
                     episode_id=str(episode) if episode else None,
+                    ring_id=str(payload["ring_id"]) if payload.get("ring_id") else None,
                 )
             )
         await session.commit()
@@ -175,6 +176,38 @@ async def evaluate() -> tuple[
     return overall, per_rule, per_pattern_tx, per_pattern_ep, overall_ep
 
 
+async def ring_recall_line() -> str:
+    factory = get_session_factory()
+    async with factory() as session:
+        truth = (await session.execute(select(GroundTruthRow))).scalars().all()
+        results = (await session.execute(select(RuleResultRow))).scalars().all()
+    episode_members: dict[str, set[UUID]] = defaultdict(set)
+    ring_episodes: set[str] = set()
+    for row in truth:
+        if row.episode_id and row.is_fraud:
+            episode_members[row.episode_id].add(row.tx_id)
+            if row.ring_id or row.pattern == "fraud_ring":
+                ring_episodes.add(row.episode_id)
+    if not ring_episodes:
+        return ""
+    with_rule = {row.transaction_id for row in results if row.triggered}
+    without_rule = {
+        row.transaction_id for row in results if row.triggered and row.name != "shared_device"
+    }
+    caught_with = episode_metrics(
+        flagged_txs=with_rule, episode_members=episode_members, fraud_episodes=ring_episodes
+    )
+    caught_without = episode_metrics(
+        flagged_txs=without_rule, episode_members=episode_members, fraud_episodes=ring_episodes
+    )
+    return (
+        f"Ring-episode recall  with shared_device {fmt(caught_with.recall)} "
+        f"({caught_with.true_positives}/{caught_with.support})  "
+        f"without {fmt(caught_without.recall)} "
+        f"({caught_without.true_positives}/{caught_without.support})"
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Evaluate Vigil rules against ground truth")
     parser.add_argument(
@@ -201,6 +234,10 @@ async def _async_main(args: argparse.Namespace) -> int:
         async with get_session_factory()() as session:
             await session.execute(text("SELECT 1"))
         print(render_table(overall, per_rule, per_pattern_tx, per_pattern_ep, overall_ep))
+        ring_line = await ring_recall_line()
+        if ring_line:
+            print()
+            print(ring_line)
         print(f"\nloaded {loaded} labels from {args.labels}", file=sys.stderr)
         return 0
     finally:

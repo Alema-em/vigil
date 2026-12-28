@@ -37,6 +37,7 @@ function detail(id: number, level: "medium" | "high", timestamp: string): AlertD
     rule_results: [],
     anomaly_score: 0.7,
     account_history: [],
+    linked_accounts: null,
   };
 }
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -104,7 +104,43 @@ def generate_accounts(count: int, seed: int) -> list[Account]:
                 daily_rate=rng.uniform(2.0, 6.0),
             )
         )
-    return accounts
+    return _share_benign_devices(accounts, rng)
+
+
+def _share_benign_devices(accounts: list[Account], rng: random.Random) -> list[Account]:
+    """Give some normal accounts a shared household device.
+
+    Pairs share a tablet and stay under the shared-device limit of 3. A few
+    households of four sit above that limit so the rule is not perfect on
+    legitimate traffic.
+    """
+    if len(accounts) < 2:
+        return accounts
+    updated = list(accounts)
+    unused = list(range(len(updated)))
+    rng.shuffle(unused)
+
+    pair_count = max(1, len(updated) // 25)
+    for index in range(pair_count):
+        if len(unused) < 2:
+            break
+        left = unused.pop()
+        right = unused.pop()
+        device = f"dev_family_{index:03d}"
+        updated[left] = replace(updated[left], devices=updated[left].devices + (device,))
+        updated[right] = replace(updated[right], devices=updated[right].devices + (device,))
+
+    house_count = 1 if len(updated) >= 40 else 0
+    if len(updated) >= 120:
+        house_count = 2
+    for index in range(house_count):
+        if len(unused) < 4:
+            break
+        members = [unused.pop() for _ in range(4)]
+        device = f"dev_house_{index:03d}"
+        for member in members:
+            updated[member] = replace(updated[member], devices=updated[member].devices + (device,))
+    return updated
 
 
 def sample_amount(rng: random.Random, low: Decimal, high: Decimal) -> Decimal:

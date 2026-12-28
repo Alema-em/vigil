@@ -1,6 +1,7 @@
-import type { AlertDetail } from "../api/types";
+import type { AlertDetail, LinkedAccounts } from "../api/types";
 import { formatAlertNo, formatAxisTime, formatPaymentTime } from "../lib/format";
 import { buildHistoryAxis } from "../lib/history";
+import { layoutLinkedAccounts } from "../lib/links";
 import { isModelReason } from "../lib/reasons";
 import styles from "./Detail.module.css";
 
@@ -10,9 +11,17 @@ interface DetailProps {
   emptyFeed: boolean;
   onConfirm: () => void;
   onLegitimate: () => void;
+  onSelectAlert?: (id: number) => void;
 }
 
-export function Detail({ detail, loading, emptyFeed, onConfirm, onLegitimate }: DetailProps) {
+export function Detail({
+  detail,
+  loading,
+  emptyFeed,
+  onConfirm,
+  onLegitimate,
+  onSelectAlert,
+}: DetailProps) {
   if (loading) {
     return (
       <aside className={styles.sheet}>
@@ -90,6 +99,13 @@ export function Detail({ detail, loading, emptyFeed, onConfirm, onLegitimate }: 
             currentTimestamp={transaction.timestamp}
           />
         </section>
+        {detail.linked_accounts ? (
+          <LinkedAccountsSection
+            linked={detail.linked_accounts}
+            currentAccountId={transaction.account_id}
+            onSelectAlert={onSelectAlert}
+          />
+        ) : null}
       </div>
       <div className={styles.actions}>
         <button type="button" className={styles.primary} onClick={onConfirm}>
@@ -100,6 +116,81 @@ export function Detail({ detail, loading, emptyFeed, onConfirm, onLegitimate }: 
         </button>
       </div>
     </aside>
+  );
+}
+
+function LinkedAccountsSection({
+  linked,
+  currentAccountId,
+  onSelectAlert,
+}: {
+  linked: LinkedAccounts;
+  currentAccountId: string;
+  onSelectAlert?: (id: number) => void;
+}) {
+  const layout = layoutLinkedAccounts(
+    linked.accounts.map((row) => row.account_id),
+    linked.shared_device_ids,
+  );
+  return (
+    <section>
+      <h2 className={styles.h}>04 Linked accounts</h2>
+      <svg
+        className={styles.links}
+        width="100%"
+        height={layout.height}
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        aria-hidden="true"
+      >
+        {layout.nodes.map((node) =>
+          node.kind === "account" ? (
+            <circle
+              key={`a-${node.id}`}
+              cx={node.x}
+              cy={node.y}
+              r={node.id === currentAccountId ? 5 : 4}
+              fill={node.id === currentAccountId ? "var(--ink)" : "none"}
+              stroke="currentColor"
+              strokeWidth="1"
+            />
+          ) : (
+            <rect
+              key={`d-${node.id}`}
+              x={node.x - 4}
+              y={node.y - 4}
+              width="8"
+              height="8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1"
+            />
+          ),
+        )}
+      </svg>
+      <ul className={styles.linkList}>
+        {linked.accounts.map((row) => (
+          <li key={row.account_id}>
+            {row.latest_alert_id !== null && onSelectAlert ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const alertId = row.latest_alert_id;
+                  if (alertId !== null) onSelectAlert(alertId);
+                }}
+              >
+                {row.account_id}
+              </button>
+            ) : (
+              <span>{row.account_id}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className={styles.legend}>
+        {linked.open_alert_count} open alert{linked.open_alert_count === 1 ? "" : "s"} on these
+        accounts.
+      </p>
+    </section>
   );
 }
 

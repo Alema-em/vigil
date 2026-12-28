@@ -54,12 +54,24 @@ export interface Transaction {
   timestamp: string;
 }
 
+export interface LinkedAccount {
+  account_id: string;
+  latest_alert_id: number | null;
+}
+
+export interface LinkedAccounts {
+  accounts: LinkedAccount[];
+  shared_device_ids: string[];
+  open_alert_count: number;
+}
+
 export interface AlertDetail {
   alert: AlertItem;
   transaction: Transaction;
   rule_results: RuleResultOut[];
   anomaly_score: number | null;
   account_history: HistoryItem[];
+  linked_accounts: LinkedAccounts | null;
 }
 
 export interface StatsResponse {

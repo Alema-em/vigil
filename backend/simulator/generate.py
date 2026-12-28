@@ -31,6 +31,7 @@ from simulator.fraud_patterns import (
     PATTERNS,
     FraudPattern,
     LabeledTransaction,
+    inject_fraud_ring,
     inject_pattern,
 )
 
@@ -176,6 +177,36 @@ def _fraud_episodes(
     return episodes
 
 
+def _ring_episodes(
+    accounts: Sequence[Account],
+    start: datetime,
+    days: int,
+    fraud_rate: float,
+    rng: random.Random,
+    *,
+    min_per_pattern: int = 0,
+    other_episodes: int = 0,
+) -> list[tuple[datetime, str]]:
+    """A modest share of fraud is a ring, never the majority of episodes."""
+    if len(accounts) < 4 or (fraud_rate <= 0 and min_per_pattern <= 0):
+        return []
+    expected = max(other_episodes, 1) * 0.12
+    count = int(expected)
+    if rng.random() < (expected - count):
+        count += 1
+    if min_per_pattern > 0:
+        count = max(count, max(4, min_per_pattern // 4))
+    if count == 0:
+        return []
+    earliest = 3600.0
+    latest = max(days * 86400 - 6 * 3600, earliest + 1)
+    rings: list[tuple[datetime, str]] = []
+    for index in range(count):
+        when = start + timedelta(seconds=rng.uniform(earliest, latest))
+        rings.append((when, f"ring_{index + 1:04d}"))
+    return rings
+
+
 def plan_simulation(
     *,
     accounts: int,
@@ -235,6 +266,32 @@ def plan_simulation(
             inject_pattern(pattern, account, when, fraud_rng, next_id, episode_id=episode_id)
         )
 
+    other_episodes = episode_counter
+    for when, ring_key in _ring_episodes(
+        account_list,
+        window_start,
+        days,
+        fraud_rate,
+        fraud_rng,
+        min_per_pattern=min_per_pattern,
+        other_episodes=other_episodes,
+    ):
+        if when >= window_end:
+            continue
+        episode_counter += 1
+        episode_id = f"ep_{seed}_{episode_counter:05d}"
+        ring_id = f"{ring_key}_{seed}"
+        labeled.extend(
+            inject_fraud_ring(
+                account_list,
+                when,
+                fraud_rng,
+                next_id,
+                episode_id=episode_id,
+                ring_id=ring_id,
+            )
+        )
+
     labeled = [item for item in labeled if window_start <= item.transaction.timestamp < window_end]
     labeled.sort(
         key=lambda item: (
@@ -257,6 +314,7 @@ def write_labels(path: Path, events: Sequence[LabeledTransaction]) -> None:
                         "is_fraud": item.is_fraud,
                         "pattern": item.pattern,
                         "episode_id": item.episode_id,
+                        "ring_id": item.ring_id,
                     }
                 )
                 + "\n"
