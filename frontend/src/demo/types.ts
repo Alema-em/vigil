@@ -1,4 +1,4 @@
-import type { AlertDetail, AlertLevel } from "../api/types";
+import type { AlertDetail, AlertLevel, LinkedAccounts } from "../api/types";
 
 export interface ReplayAlert {
   offset_ms: number;
@@ -38,6 +38,7 @@ export interface CompactAlert {
   device_id: string;
   lat: number;
   lon: number;
+  linked_accounts?: LinkedAccounts | null;
 }
 
 export interface CompactReplayFile {

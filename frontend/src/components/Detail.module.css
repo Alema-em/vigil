@@ -109,6 +109,30 @@
   font-variant-numeric: tabular-nums lining-nums;
 }
 
+.links {
+  color: var(--ink);
+  display: block;
+  margin: 4px 0 8px;
+}
+
+.linkList {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+}
+
+.linkList li {
+  font-family: var(--font-ui);
+  font-size: var(--size-label);
+  font-variant-numeric: tabular-nums lining-nums;
+  margin-bottom: 4px;
+}
+
+.linkList button {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .ends {
   display: flex;
   justify-content: space-between;

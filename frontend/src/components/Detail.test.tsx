@@ -34,6 +34,7 @@ const detail: AlertDetail = {
   },
   rule_results: [],
   anomaly_score: 0.7,
+  linked_accounts: null,
   account_history: [
     {
       id: "tx-late",
@@ -80,5 +81,47 @@ describe("Detail", () => {
     expect(xs).toEqual([...xs].sort((left, right) => left - right));
     expect(circles).toHaveLength(4);
     expect(circles[circles.length - 1]?.getAttribute("stroke")).toBe("var(--ink)");
+  });
+
+  it("hides linked accounts when the alert has no component", () => {
+    render(
+      <Detail
+        detail={detail}
+        loading={false}
+        emptyFeed={false}
+        onConfirm={() => undefined}
+        onLegitimate={() => undefined}
+      />,
+    );
+    expect(screen.queryByText("04 Linked accounts")).not.toBeInTheDocument();
+  });
+
+  it("shows linked accounts, shared devices and open-alert count", async () => {
+    const user = (await import("@testing-library/user-event")).default;
+    const selected: number[] = [];
+    render(
+      <Detail
+        detail={{
+          ...detail,
+          linked_accounts: {
+            accounts: [
+              { account_id: "acc_2", latest_alert_id: 12 },
+              { account_id: "acc_9", latest_alert_id: 44 },
+            ],
+            shared_device_ids: ["dev_ring"],
+            open_alert_count: 3,
+          },
+        }}
+        loading={false}
+        emptyFeed={false}
+        onConfirm={() => undefined}
+        onLegitimate={() => undefined}
+        onSelectAlert={(id) => selected.push(id)}
+      />,
+    );
+    expect(screen.getByText("04 Linked accounts")).toBeInTheDocument();
+    expect(screen.getByText("3 open alerts on these accounts.")).toBeInTheDocument();
+    await user.setup().click(screen.getByRole("button", { name: "acc_9" }));
+    expect(selected).toEqual([44]);
   });
 });

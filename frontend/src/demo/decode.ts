@@ -65,6 +65,7 @@ export function decodeReplay(file: CompactReplayFile): ReplayFile {
         rule_results: [],
         anomaly_score: null,
         account_history: historyFor(ledger, row.account_id, row.timestamp, row.transaction_id),
+        linked_accounts: row.linked_accounts ?? null,
       };
       return { offset_ms: row.offset_ms, detail };
     }),

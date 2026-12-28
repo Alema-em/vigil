@@ -23,6 +23,13 @@ function cloneDetail(detail: AlertDetail, status: AlertStatus, createdAt: string
     transaction: { ...detail.transaction },
     rule_results: detail.rule_results.map((row) => ({ ...row })),
     account_history: detail.account_history.map((row) => ({ ...row })),
+    linked_accounts: detail.linked_accounts
+      ? {
+          accounts: detail.linked_accounts.accounts.map((row) => ({ ...row })),
+          shared_device_ids: [...detail.linked_accounts.shared_device_ids],
+          open_alert_count: detail.linked_accounts.open_alert_count,
+        }
+      : null,
   };
 }
 
