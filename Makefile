@@ -59,8 +59,8 @@ demo:
 demo-data:
 	cd backend && $(PY) -c "from pathlib import Path; import sys; p=Path('../models/isolation_forest.joblib'); sys.exit(0 if p.is_file() else (sys.stderr.write('no trained model in models/; run make dataset && make train\n') or 1))"
 	$(MAKE) reset
-	docker compose exec -T backend python -m simulator.generate --accounts 180 --days 8 --rate 20 --seed 42 --fraud-rate 0.05 --start 2026-01-01T00:00:00+00:00 --labels /data/labels.jsonl --url http://127.0.0.1:8000
-	cd backend && $(PY) -m scripts.export_demo --seed 42 --rate 20 --output ../frontend/public/demo/replay.json
+	docker compose exec -T backend python -m simulator.generate --accounts 180 --days 13 --rate 20 --seed 42 --fraud-rate 0.05 --start 2026-01-01T00:00:00+00:00 --labels /data/labels.jsonl --url http://127.0.0.1:8000
+	cd backend && $(PY) -m scripts.export_demo --seed 42 --rate 20 --warmup-days 5 --output ../frontend/public/demo/replay.json
 
 watch:
 	cd backend && $(PY) -m scripts.watch_alerts --url ws://127.0.0.1:8000/ws/alerts

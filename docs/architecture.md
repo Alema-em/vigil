@@ -84,7 +84,7 @@ The stream is live-only. A reconnecting client calls `GET /alerts` and merges by
 
 ## Demo build
 
-`VITE_DEMO=1` builds the same dashboard as a static site. The API client and the alert stream read `frontend/public/demo/replay.json` in the browser: alerts emit on the recorded offsets, list, detail and stats come from memory, and Confirm fraud or Mark legitimate update that memory only. Components still call the same client functions. `make demo-data` writes the replay file from a seeded simulator run scored by the live stack. Vite `base` comes from `VITE_BASE` (`/vigil/` on GitHub Pages).
+`VITE_DEMO=1` builds the same dashboard as a static site. The API client and the alert stream read `frontend/public/demo/replay.json` in the browser: alerts emit on the recorded offsets, list, detail and stats come from memory, and Confirm fraud or Mark legitimate update that memory only. Components still call the same client functions. `make demo-data` writes the replay file from a seeded simulator run scored by the live stack. The first five simulated days warm account history and are left out of the replay, so playback starts after cold start. Vite `base` comes from `VITE_BASE` (`/vigil/` on GitHub Pages).
 
 ## Auth
 
