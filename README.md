@@ -67,11 +67,11 @@ Ingest throughput on an Intel Core Ultra 5 125H, 15.6 GB RAM, Docker Desktop wit
 | bench override, 1 worker, before scorer | 50 | 40.25 | 3332 | no |
 | bench override, 4 workers, before scorer | 50 | 49.85 | 150 | yes |
 | bench override, 4 workers, before scorer | 100 | 35.84 | 14855 | no |
-| bench override, 1 worker | 100 | 99.79 | 116.02 | yes |
-| bench override, 4 workers | 100 | 99.67 | 86.67 | yes |
-| bench override, 4 workers | 200 | 107.73 | 10070.13 | no |
+| bench override, 1 worker | 100 | 99.68 | 119.84 | yes |
+| bench override, 4 workers | 100 | 99.73 | 85.37 | yes |
+| bench override, 4 workers | 200 | 89.12 | 12566.24 | no |
 
-One worker and four workers both keep up at 100 tx/s. Both fall behind at 200. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
+Four workers keep up at 100 tx/s. One worker kept up at 100 on two of three runs; the median still clears the keep-up line. Both fall behind at 200. These rows include the shared-device rule. Details and the per-change table: [docs/decisions.md](docs/decisions.md).
 
 ## Design decisions
 

@@ -47,20 +47,22 @@ A later 1-worker sweep kept up at 100 (91.93 tx/s). The three-run medians below 
 
 Two other changes were tried and reverted. Inserting the three rule-result rows with one Core `INSERT` raised the unqueued commit p50 from 3.24 ms to 5.08 ms, because the insert became an extra round trip before commit. Turning off `pool_pre_ping` did not lower stage times.
 
-Final bench runs, median of three. The load test stops at the first step that does not keep up, so 400 and 800 tx/s were not reached.
+Final bench runs, median of three, remeasured with the shared-device rule on. The load test stops at the first step that does not keep up, so 400 and 800 tx/s were not reached. Mixed traffic is still 400 accounts, 40 days, seed 99, 5% fraud; the simulator now emits 60256 payments because rings are included.
 
 | setup | target tx/s | achieved tx/s | p95 ms | kept up |
 | --- | ---: | ---: | ---: | --- |
-| bench, 1 worker | 50 | 49.84 | 70.03 | yes |
-| bench, 1 worker | 100 | 99.79 | 116.02 | yes |
-| bench, 1 worker | 200 | 41.76 | 11689.91 | no |
-| bench, 4 workers | 50 | 49.88 | 68.06 | yes |
-| bench, 4 workers | 100 | 99.67 | 86.67 | yes |
-| bench, 4 workers | 200 | 107.73 | 10070.13 | no |
+| bench, 1 worker | 50 | 49.88 | 76.74 | yes |
+| bench, 1 worker | 100 | 99.68 | 119.84 | yes |
+| bench, 1 worker | 200 | 36.79 | 13796.84 | no |
+| bench, 4 workers | 50 | 49.93 | 74.63 | yes |
+| bench, 4 workers | 100 | 99.73 | 85.37 | yes |
+| bench, 4 workers | 200 | 89.12 | 12566.24 | no |
 
-Headline row: bench override, 4 workers, target 100 tx/s, median of three runs, achieved 99.67 tx/s, p95 86.67 ms, kept up. One worker also kept up at 100 tx/s on all three runs (median 99.79 tx/s, p95 116.02 ms). At 200 tx/s both setups fall behind. The load generator is not the limit: at 200 tx/s with 4 workers, p95 is about 10 s, so requests are waiting on the API. What remains is DB commit (about 3.1 ms unqueued), Docker Desktop on WSL2, and this laptop CPU.
+The one-worker 200 tx/s row is the median of the two runs that reached that step. The first one-worker run missed 100 tx/s (achieved 66.09, p95 7530.09 ms) and stopped there; the next two kept up at 100.
 
-`loadtest/results/latest.json` is the third four-worker run (achieved 99.67 tx/s at target 100).
+Headline row: bench override, 4 workers, target 100 tx/s, median of three runs, achieved 99.73 tx/s, p95 85.37 ms, kept up. One worker's median at 100 tx/s is 99.68 tx/s, p95 119.84 ms. At 200 tx/s both setups fall behind. The load generator is not the limit: at 200 tx/s with 4 workers, p95 is about 12.6 s, so requests are waiting on the API. What remains is DB commit (about 3.1 ms unqueued), Docker Desktop on WSL2, and this laptop CPU.
+
+`loadtest/results/latest.json` is the third four-worker run (achieved 99.73 tx/s at target 100).
 
 ## Per-stage ingest timing (before the fast scorer)
 
