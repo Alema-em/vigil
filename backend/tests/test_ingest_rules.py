@@ -55,7 +55,7 @@ async def test_every_stored_transaction_gets_a_result_per_rule(client: AsyncClie
     payload = _payload(0)
     assert (await client.post("/transactions", json=payload)).status_code == 201
     rows = await _rule_rows(str(payload["id"]))
-    assert set(rows) == {"velocity", "geo", "amount"}
+    assert set(rows) == {"velocity", "geo", "amount", "shared_device"}
     assert not any(row.triggered for row in rows.values())
     assert all(row.reason for row in rows.values())
 
@@ -210,4 +210,9 @@ async def test_recovers_after_a_redis_outage(client: AsyncClient) -> None:
         await flaky.aclose()
 
     assert await _rule_rows(str(outage["id"])) == {}
-    assert set(await _rule_rows(str(after["id"]))) == {"velocity", "geo", "amount"}
+    assert set(await _rule_rows(str(after["id"]))) == {
+        "velocity",
+        "geo",
+        "amount",
+        "shared_device",
+    }

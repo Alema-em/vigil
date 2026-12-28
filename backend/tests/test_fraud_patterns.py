@@ -14,6 +14,7 @@ from simulator.fraud_patterns import (
     inject_account_takeover_local,
     inject_burst,
     inject_card_testing,
+    inject_fraud_ring,
     inject_impossible_travel,
     inject_low_and_slow,
     inject_pattern,
@@ -146,6 +147,32 @@ def test_inject_pattern_dispatch(pattern, account) -> None:
         for item in labeled
     )
     assert labeled == sorted(labeled, key=lambda item: item.transaction.timestamp)
+
+
+def test_fraud_ring_shares_devices_and_labels_the_ring() -> None:
+    import random
+
+    accounts = generate_accounts(12, seed=3)
+    labeled = inject_fraud_ring(
+        accounts,
+        START,
+        random.Random(4),
+        _ids(),
+        episode_id="ep_ring",
+        ring_id="ring_test",
+    )
+    account_ids = {item.transaction.account_id for item in labeled}
+    devices = {item.transaction.device_id for item in labeled}
+    merchants = {item.transaction.merchant_id for item in labeled}
+    assert 4 <= len(account_ids) <= 8
+    assert 1 <= len(devices) <= 2
+    assert all(device.startswith("dev_ring_ring_test_") for device in devices)
+    assert 2 <= len(merchants) <= 3
+    assert all(item.is_fraud and item.pattern == "fraud_ring" for item in labeled)
+    assert all(item.episode_id == "ep_ring" and item.ring_id == "ring_test" for item in labeled)
+    span = labeled[-1].transaction.timestamp - labeled[0].transaction.timestamp
+    assert span <= timedelta(hours=5)
+    assert all(8 <= float(item.transaction.amount) <= 60 for item in labeled)
 
 
 def test_same_seed_same_fraud_events(account) -> None:

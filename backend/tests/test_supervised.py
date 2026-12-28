@@ -15,7 +15,8 @@ def test_supervised_feature_names_exclude_leakage() -> None:
     assert "rule_velocity" in SUPERVISED_FEATURE_NAMES
     assert "rule_geo" in SUPERVISED_FEATURE_NAMES
     assert "rule_amount" in SUPERVISED_FEATURE_NAMES
-    assert len(SUPERVISED_FEATURE_NAMES) == len(FEATURE_NAMES) + 3
+    assert "rule_shared_device" in SUPERVISED_FEATURE_NAMES
+    assert len(SUPERVISED_FEATURE_NAMES) == len(FEATURE_NAMES) + 4
 
 
 def _tx(tx_id, *, day: int) -> TransactionRow:

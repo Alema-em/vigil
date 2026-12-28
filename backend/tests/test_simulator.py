@@ -57,7 +57,7 @@ def test_each_account_matches_the_normal_profile(seed: int) -> None:
         assert account.spend_min > 0
         assert account.spend_max > account.spend_min
         assert 3 <= len(account.merchants) <= 8
-        assert 1 <= len(account.devices) <= 2
+        assert 1 <= len(account.devices) <= 3
 
 
 def test_transactions_stay_inside_the_account_profile() -> None:
@@ -152,6 +152,7 @@ def test_fraud_rate_injects_labeled_patterns() -> None:
         "burst",
         "impossible_travel",
         "low_and_slow",
+        "fraud_ring",
     }
     normals = [item for item in events if not item.is_fraud]
     assert normals
@@ -171,7 +172,36 @@ def test_enough_episodes_cover_every_pattern() -> None:
         "burst",
         "impossible_travel",
         "low_and_slow",
+        "fraud_ring",
     }
+
+
+def test_normal_accounts_sometimes_share_a_device() -> None:
+    accounts = generate_accounts(50, seed=7)
+    owners: dict[str, set[str]] = defaultdict(set)
+    for account in accounts:
+        for device in account.devices:
+            owners[device].add(account.account_id)
+    shared = {device: users for device, users in owners.items() if len(users) >= 2}
+    assert shared
+    assert any(len(users) == 2 for users in shared.values())
+    assert any(device.startswith("dev_family_") for device in shared)
+    assert any(len(users) >= 4 for users in shared.values())
+
+
+def test_rings_are_a_minority_of_fraud_episodes() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    events = plan_simulation(
+        accounts=40, days=10, seed=5, fraud_rate=0.05, start=start, min_per_pattern=2
+    )
+    episodes = {
+        item.episode_id: item.pattern
+        for item in events
+        if item.is_fraud and item.episode_id and item.pattern
+    }
+    ring_episodes = [pattern for pattern in episodes.values() if pattern == "fraud_ring"]
+    assert ring_episodes
+    assert len(ring_episodes) < len(episodes) / 2
 
 
 def test_min_per_pattern_raises_episode_count() -> None:
@@ -201,6 +231,9 @@ def test_write_labels_jsonl(tmp_path: Path) -> None:
     assert {row["tx_id"] for row in rows} == {str(item.transaction.id) for item in events}
     fraud_rows = [row for row in rows if row["is_fraud"]]
     assert all(row["pattern"] for row in fraud_rows)
+    assert all("ring_id" in row for row in rows)
+    ring_rows = [row for row in rows if row["pattern"] == "fraud_ring"]
+    assert all(row["ring_id"] for row in ring_rows)
 
 
 async def test_stream_posts_in_event_order_and_respects_rate() -> None:

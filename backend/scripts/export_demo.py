@@ -30,6 +30,7 @@ from app.db import (
     get_session_factory,
     init_engine,
 )
+from app.links import components_from_payments
 
 MIN_ALERTS = 600
 MAX_ALERTS = 1200
@@ -98,6 +99,46 @@ def compact_alert(
         "device_id": tx.device_id,
         "lat": round_float(tx.lat, 4),
         "lon": round_float(tx.lon, 4),
+        "linked_accounts": None,
+    }
+
+
+def linked_payload(
+    *,
+    account_id: str,
+    timestamp: datetime,
+    payments: list[tuple[str, str, datetime]],
+    alerts: list[tuple[str, datetime, int]],
+    window_seconds: int,
+) -> dict[str, Any] | None:
+    components = components_from_payments(payments, at=timestamp, window_seconds=window_seconds)
+    found = components.get(account_id)
+    if found is None:
+        return None
+    accounts, shared = found
+    if len(accounts) < 2:
+        return None
+    latest: dict[str, tuple[datetime, int]] = {}
+    open_count = 0
+    account_set = set(accounts)
+    for other_account, stamp, alert_id in alerts:
+        if other_account not in account_set or stamp > timestamp:
+            continue
+        open_count += 1
+        previous = latest.get(other_account)
+        key = (stamp, alert_id)
+        if previous is None or key > previous:
+            latest[other_account] = key
+    return {
+        "accounts": [
+            {
+                "account_id": member,
+                "latest_alert_id": latest[member][1] if member in latest else None,
+            }
+            for member in accounts
+        ],
+        "shared_device_ids": shared,
+        "open_alert_count": open_count,
     }
 
 
@@ -123,7 +164,20 @@ async def build_replay(*, seed: int, rate: float) -> dict[str, Any]:
             )
         ).all()
 
-        alerts = [compact_alert(alert, tx, index_by_id[tx.id], rate) for alert, tx in alert_rows]
+        payments = [(row.account_id, row.device_id, row.timestamp) for row in tx_rows]
+        alert_index = [(tx.account_id, tx.timestamp, alert.id) for alert, tx in alert_rows]
+        window_seconds = get_settings().shared_device_window_seconds
+        alerts = []
+        for alert, tx in alert_rows:
+            row = compact_alert(alert, tx, index_by_id[tx.id], rate)
+            row["linked_accounts"] = linked_payload(
+                account_id=tx.account_id,
+                timestamp=tx.timestamp,
+                payments=payments,
+                alerts=alert_index,
+                window_seconds=window_seconds,
+            )
+            alerts.append(row)
         ledger = [
             ledger_row(tx)
             for tx in sorted(tx_rows, key=lambda row: (row.account_id, row.timestamp, str(row.id)))

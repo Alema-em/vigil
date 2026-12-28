@@ -116,6 +116,7 @@ class GroundTruthRow(Base):
     is_fraud: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
     pattern: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     episode_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    ring_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 
 
 class AlertRow(Base):
@@ -205,6 +206,7 @@ async def create_tables() -> None:
             "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS "
             "ingested_at TIMESTAMPTZ DEFAULT NOW()",
             "ALTER TABLE ground_truth ADD COLUMN IF NOT EXISTS episode_id VARCHAR(64)",
+            "ALTER TABLE ground_truth ADD COLUMN IF NOT EXISTS ring_id VARCHAR(64)",
             "CREATE INDEX IF NOT EXISTS ix_transactions_ingested_at ON transactions (ingested_at)",
         ):
             # SQLite in-memory tests already have the full schema from create_all.

@@ -4,7 +4,7 @@
 
 Real card networks label fraud late and sparsely. An IsolationForest trained only on normals matches that constraint: it does not need fraud labels at train time, and calibration uses held-out normals rather than the fit window.
 
-The supervised HistGradientBoostingClassifier (six ML features plus the three rule scores, episode-aware split on days 1–21 vs 22–30) is reported as “supervised (reference)” in evaluation. It shows how much headroom labels buy. It is not the live scoring path, and it never uses `episode_id` or `pattern` as features.
+The supervised HistGradientBoostingClassifier (six ML features plus the four rule scores, episode-aware split on days 1–21 vs 22–30) is reported as “supervised (reference)” in evaluation. It shows how much headroom labels buy. It is not the live scoring path, and it never uses `episode_id` or `pattern` as features.
 
 ## Calibrated percentiles instead of a fixed sigmoid
 
@@ -113,3 +113,11 @@ Two hundred sequential POSTs from inside the backend container, one worker, timi
 | publish | 0.39 |
 
 Rules and features now run together; their p50 values overlap, so they do not add. ML score fell from 10.34 ms to 0.29 ms. DB commit is the largest remaining stage.
+
+## Shared device instead of a graph database
+
+A fraud ring is several accounts that share a device inside a day. The live signal is a distinct-account count on `device_id`, which Redis already stores well as a sorted set in event time. The case file only needs the connected component around the open alert, and a small union-find over those sets is enough. A graph database would add a second store, a second failure mode and a cache that can go stale after resolve, without changing the rule.
+
+The threshold is 3 accounts. Two accounts on a family tablet stay quiet. The simulator also places a few households of four on one device, so the rule produces some legitimate false positives. Those are the cost of catching rings that no single account shows. Ring-episode recall with and without the rule is in `docs/evaluation.md`.
+
+On the regenerated held-out window, combined F1 rose from 0.705 to 0.728 and episode recall stayed at 1.000. Precision fell (rules 0.948 to 0.841, combined 0.867 to 0.787) and the rules F1 slipped from 0.680 to 0.667, mostly from household false positives and from ring payments that other rules never saw. The shared-device rule is what catches the ring episodes: 11/11 with it, 0/11 without it.

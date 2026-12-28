@@ -100,14 +100,24 @@ def test_exposes_its_rules() -> None:
     assert RuleEngine(rules).rules == tuple(rules)
 
 
-async def test_default_engine_has_the_three_rules(redis: Redis) -> None:
+async def test_default_engine_has_the_four_rules(redis: Redis) -> None:
     engine = build_rule_engine(redis, Settings())
-    assert [rule.name for rule in engine.rules] == ["velocity", "geo", "amount"]
+    assert [rule.name for rule in engine.rules] == [
+        "velocity",
+        "geo",
+        "amount",
+        "shared_device",
+    ]
 
 
 async def test_default_engine_evaluates_a_first_transaction(redis: Redis) -> None:
     results = await build_rule_engine(redis, Settings()).evaluate(make_tx())
-    assert {result.name for result in results} == {"velocity", "geo", "amount"}
+    assert {result.name for result in results} == {
+        "velocity",
+        "geo",
+        "amount",
+        "shared_device",
+    }
     assert not any(result.triggered for result in results)
 
 
@@ -128,3 +138,5 @@ async def test_settings_set_the_redis_ttls(redis: Redis) -> None:
     assert 100 < await redis.ttl("vigil:vel:card_1") <= 150
     assert 900 < await redis.ttl("vigil:geo:card_1") <= 999
     assert 900 < await redis.ttl("vigil:amt:acc_1") <= 999
+    window = settings.shared_device_window_seconds * settings.velocity_ttl_multiplier
+    assert window - 50 < await redis.ttl("vigil:sd:dev_1") <= window

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
@@ -11,9 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings, get_settings
 from app.db import AlertRow, RuleResultRow, TransactionRow, get_session
+from app.links import linked_component
 from app.ml.model import AnomalyModel
 from app.models import Transaction
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -63,12 +68,24 @@ class HistoryItem(BaseModel):
     merchant_id: str
 
 
+class LinkedAccountOut(BaseModel):
+    account_id: str
+    latest_alert_id: int | None
+
+
+class LinkedAccountsOut(BaseModel):
+    accounts: list[LinkedAccountOut]
+    shared_device_ids: list[str]
+    open_alert_count: int
+
+
 class AlertDetail(BaseModel):
     alert: AlertItem
     transaction: Transaction
     rule_results: list[RuleResultOut]
     anomaly_score: float | None
     account_history: list[HistoryItem]
+    linked_accounts: LinkedAccountsOut | None = None
 
 
 class ResolveBody(BaseModel):
@@ -170,8 +187,59 @@ async def _load_alert(session: AsyncSession, alert_id: int) -> tuple[AlertRow, T
     return row[0], row[1]
 
 
+async def _linked_accounts(
+    request: Request,
+    session: AsyncSession,
+    tx: TransactionRow,
+) -> LinkedAccountsOut | None:
+    redis = getattr(request.app.state, "redis", None)
+    if redis is None:
+        return None
+    settings: Settings = get_settings()
+    try:
+        account_ids, shared_devices = await linked_component(
+            redis,
+            tx.account_id,
+            at=tx.timestamp,
+            window_seconds=settings.shared_device_window_seconds,
+        )
+    except Exception:
+        logger.exception("linked-account lookup failed for alert account %s", tx.account_id)
+        return None
+    if len(account_ids) < 2:
+        return None
+
+    alert_rows = (
+        await session.execute(
+            select(AlertRow, TransactionRow)
+            .join(TransactionRow, TransactionRow.id == AlertRow.transaction_id)
+            .where(TransactionRow.account_id.in_(account_ids))
+        )
+    ).all()
+    latest: dict[str, tuple[datetime, int]] = {}
+    open_count = 0
+    for alert_row, tx_row in alert_rows:
+        if alert_row.status == "open":
+            open_count += 1
+        previous = latest.get(tx_row.account_id)
+        stamp = (tx_row.timestamp, alert_row.id)
+        if previous is None or stamp > previous:
+            latest[tx_row.account_id] = stamp
+    return LinkedAccountsOut(
+        accounts=[
+            LinkedAccountOut(
+                account_id=account_id,
+                latest_alert_id=latest[account_id][1] if account_id in latest else None,
+            )
+            for account_id in account_ids
+        ],
+        shared_device_ids=shared_devices,
+        open_alert_count=open_count,
+    )
+
+
 @router.get("/alerts/{alert_id}")
-async def get_alert(alert_id: int, session: SessionDep) -> AlertDetail:
+async def get_alert(alert_id: int, session: SessionDep, request: Request) -> AlertDetail:
     alert, tx = await _load_alert(session, alert_id)
     rule_rows = (
         (await session.execute(select(RuleResultRow).where(RuleResultRow.transaction_id == tx.id)))
@@ -215,6 +283,7 @@ async def get_alert(alert_id: int, session: SessionDep) -> AlertDetail:
         ],
         anomaly_score=tx.anomaly_score,
         account_history=history,
+        linked_accounts=await _linked_accounts(request, session, tx),
     )
 
 

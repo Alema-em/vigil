@@ -49,6 +49,7 @@ train:
 
 eval-combined:
 	docker compose exec -T backend python -m scripts.eval_combined --labels /data/labels.jsonl --model models/isolation_forest.joblib --train-days 21 --output /docs/evaluation.md --pr-curve /docs/pr_curve.png
+	cd backend && $(PY) -m scripts.update_readme_results
 
 demo:
 	cd backend && $(PY) -c "from pathlib import Path; import sys; p=Path('../models/isolation_forest.joblib'); sys.exit(0 if p.is_file() else (sys.stderr.write('no trained model in models/; run make dataset && make train\n') or 1))"

@@ -11,6 +11,7 @@ from app.models import Transaction
 from app.rules.amount import AmountRule
 from app.rules.base import Rule, RuleResult
 from app.rules.geo import GeoRule
+from app.rules.shared_device import SharedDeviceRule
 from app.rules.velocity import VelocityRule
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,13 @@ def build_rule_engine(redis: Redis, settings: Settings) -> RuleEngine:
                 sigma=settings.amount_sigma,
                 std_floor_ratio=settings.amount_std_floor_ratio,
                 ttl_seconds=settings.state_ttl_seconds,
+            ),
+            SharedDeviceRule(
+                redis,
+                max_accounts=settings.shared_device_max_accounts,
+                window_seconds=settings.shared_device_window_seconds,
+                ttl_seconds=settings.shared_device_window_seconds
+                * settings.velocity_ttl_multiplier,
             ),
         ]
     )
