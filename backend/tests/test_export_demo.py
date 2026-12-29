@@ -8,8 +8,9 @@ from uuid import UUID
 
 import pytest
 
-from app.db import TransactionRow
+from app.db import AlertRow, TransactionRow
 from scripts.export_demo import (
+    exported_alert_index,
     flagged_share_by_window,
     isoformat,
     ledger_for_export,
@@ -56,6 +57,52 @@ def test_linked_payload_is_null_for_an_isolated_account() -> None:
         window_seconds=3600,
     )
     assert payload is None
+
+
+def _alert_row(alert_id: int, tx_id: UUID) -> AlertRow:
+    return AlertRow(
+        id=alert_id,
+        transaction_id=tx_id,
+        risk=55,
+        level="medium",
+        reasons=["device used by 4 accounts in 24h (limit 3)"],
+        status="open",
+    )
+
+
+def test_exported_alert_index_drops_warmup_alerts() -> None:
+    warmup = _tx_row(T0, "00000000-0000-4000-8000-000000000001")
+    exported = _tx_row(T0 + timedelta(days=6), "00000000-0000-4000-8000-000000000002")
+    rows = [(_alert_row(1, warmup.id), warmup), (_alert_row(2, exported.id), exported)]
+    index = exported_alert_index(rows, {exported.id})
+    assert index == [(exported.account_id, exported.timestamp, 2)]
+
+
+def test_linked_payload_counts_only_exported_alerts() -> None:
+    later = T0 + timedelta(minutes=5)
+    warmup_alert = ("acc_a", T0, 1)
+    exported_alerts = [("acc_b", later, 2)]
+    payload = linked_payload(
+        account_id="acc_a",
+        timestamp=later,
+        payments=[("acc_a", "dev_ring", T0), ("acc_b", "dev_ring", later)],
+        alerts=exported_alerts,
+        window_seconds=3600,
+    )
+    assert payload is not None
+    assert payload["open_alert_count"] == 1
+    latest = {row["account_id"]: row["latest_alert_id"] for row in payload["accounts"]}
+    assert latest["acc_a"] is None
+    assert latest["acc_b"] == 2
+    with_warmup = linked_payload(
+        account_id="acc_a",
+        timestamp=later,
+        payments=[("acc_a", "dev_ring", T0), ("acc_b", "dev_ring", later)],
+        alerts=[warmup_alert, *exported_alerts],
+        window_seconds=3600,
+    )
+    assert with_warmup is not None
+    assert with_warmup["open_alert_count"] == 2
 
 
 def test_linked_payload_lists_shared_accounts() -> None:

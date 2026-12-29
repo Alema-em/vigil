@@ -89,6 +89,15 @@ def split_warmup(
     return warmup, exported
 
 
+def exported_alert_index(
+    alert_rows: list[tuple[AlertRow, TransactionRow]], exported_ids: set[UUID]
+) -> list[tuple[str, datetime, int]]:
+    """Alerts left out of the replay must not affect linked-account counts."""
+    return [
+        (tx.account_id, tx.timestamp, alert.id) for alert, tx in alert_rows if tx.id in exported_ids
+    ]
+
+
 def flagged_share_by_window(
     alerts: list[dict[str, Any]], throughput: list[int], window_seconds: int = 10
 ) -> list[tuple[int, int, int, float]]:
@@ -228,7 +237,7 @@ async def build_replay(*, seed: int, rate: float, warmup_days: int = WARMUP_DAYS
         ).all()
 
         payments = [(row.account_id, row.device_id, row.timestamp) for row in tx_rows]
-        alert_index = [(tx.account_id, tx.timestamp, alert.id) for alert, tx in alert_rows]
+        alert_index = exported_alert_index(list(alert_rows), exported_ids)
         window_seconds = get_settings().shared_device_window_seconds
         alerts = []
         for alert, tx in alert_rows:

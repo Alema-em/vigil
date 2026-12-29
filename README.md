@@ -83,6 +83,7 @@ The forest is unsupervised because live labels arrive late. Calibration and the 
 - Rule thresholds were set by hand. The forest was calibrated on one validation window.
 - There is no authentication. Every route is open on the host the process binds to.
 - The stack is single-node: one Postgres, one Redis, one API service.
+- The detector needs account history. New accounts are flagged often, so the demo replay starts after a warm-up period.
 
 ## Roadmap
 
